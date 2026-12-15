@@ -441,7 +441,11 @@ INSTRUCTIONS:
       { body: { prompt } }
     );
 
-    if (error) throw error;
+    if (error) {
+      // Show the function's own message instead of the generic "non-2xx" one
+      const details = await error.context?.json?.().catch(() => null);
+      throw new Error(details?.error || error.message);
+    }
 
     if (!data || !data.success) {
       throw new Error(data?.error || "Generation failed.");
