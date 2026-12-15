@@ -427,7 +427,7 @@ INSTRUCTIONS:
 - Give ONE result only. No alternative options, introduction, explanation or extra tips.
 - Keep it short unless the task needs length or the user asks for it. An X post or reply must be under 280 characters.
 - Do not invent facts about the user, their experience or their business.
-- You have no live information. Do not name players, venues, scores, dates, prices or statistics unless the user supplied them.
+- Do not name players, venues, scores, dates, prices or statistics unless they appear in the user's instructions or in search results provided below.
 - Use clear formatting.
 - Make the result ready for the user to review and edit.
 `;
@@ -441,7 +441,13 @@ INSTRUCTIONS:
   try {
     const { data, error } = await supabaseClient.functions.invoke(
       "Generate-",
-      { body: { prompt } }
+      {
+        body: {
+          prompt,
+          research: $("researchToggle").checked,
+          query: userText.slice(0, 400)
+        }
+      }
     );
 
     if (error) {
@@ -455,6 +461,7 @@ INSTRUCTIONS:
     }
 
     $("resultText").textContent = data.output || "";
+    showSources(data.sources || []);
     $("resultArea").classList.remove("hidden");
 
     if (data.credits_remaining !== undefined && currentProfile) {
@@ -474,6 +481,23 @@ INSTRUCTIONS:
     button.textContent = "Generate with AI";
   }
 });
+
+function showSources(sources) {
+  const list = $("resultSources");
+  list.innerHTML = "";
+
+  sources.forEach(source => {
+    const link = document.createElement("a");
+    link.href = source.url;
+    link.textContent = source.title;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+
+    const item = document.createElement("li");
+    item.appendChild(link);
+    list.appendChild(item);
+  });
+}
 
 // Copy result
 $("copyBtn").addEventListener("click", async () => {

@@ -507,3 +507,19 @@ textarea {
     padding: 23px 18px;
   }
 }
+
+.research-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.research-toggle input {
+  width: auto;
+}
+
+.result-sources a {
+  color: var(--silver);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
