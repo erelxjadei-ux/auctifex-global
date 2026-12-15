@@ -127,6 +127,8 @@ Deno.serve(async (req) => {
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
       {
         method: "POST",
+        // Give up before Supabase kills the function, so the refund can run
+        signal: AbortSignal.timeout(60_000),
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": geminiKey,
@@ -140,7 +142,9 @@ Deno.serve(async (req) => {
           ],
           generationConfig: {
             temperature: 0.8,
-            maxOutputTokens: 1500,
+            maxOutputTokens: 4096,
+            // Less thinking means faster replies
+            thinkingConfig: { thinkingLevel: "low" },
           },
         }),
       },
@@ -238,6 +242,13 @@ Deno.serve(async (req) => {
     }
 
     console.error("Generation error:", error);
+
+    if (error instanceof Error && error.name === "TimeoutError") {
+      return respond(
+        { error: "The AI took too long to reply. Please try again." },
+        504,
+      );
+    }
 
     return respond(
       {
