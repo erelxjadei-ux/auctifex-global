@@ -1,0 +1,249 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  const respond = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "application/json",
+      },
+    });
+
+  if (req.method !== "POST") {
+    return respond({ error: "Method not allowed" }, 405);
+  }
+
+  let requestId: string | null = null;
+  let userId: string | null = null;
+  let reserved = false;
+
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey =
+      Deno.env.get("SUPABASE_ANON_KEY") ??
+      Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
+    const secretKeysRaw = Deno.env.get("SUPABASE_SECRET_KEYS");
+
+    if (!secretKeysRaw) {
+      throw new Error("Missing Supabase secret keys");
+    }
+
+    const secretKeys = JSON.parse(secretKeysRaw);
+    const serviceKey = secretKeys["default"];
+
+    if (!serviceKey) {
+      throw new Error("Default Supabase secret key not found");
+    }
+    const geminiKey = Deno.env.get("GEMINI_API_KEY");
+
+    if (!supabaseUrl || !anonKey || !serviceKey || !geminiKey) {
+      throw new Error("A required server secret is missing.");
+    }
+
+    // Verify the user's login
+    const authHeader = req.headers.get("Authorization");
+
+    if (!authHeader?.startsWith("Bearer ")) {
+      return respond({ error: "Authentication required." }, 401);
+    }
+
+    const token = authHeader.substring(7);
+
+    const authClient = createClient(supabaseUrl, anonKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+
+    const { data: authData, error: authError } =
+      await authClient.auth.getUser(token);
+
+    if (authError || !authData.user) {
+      return respond({ error: "Invalid login session." }, 401);
+    }
+
+    userId = authData.user.id;
+
+    // Trusted server-side database client
+    const admin = createClient(supabaseUrl, serviceKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+
+    const body = await req.json();
+    const prompt = body.prompt;
+
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 12000) {
+      return respond({ error: "Invalid prompt." }, 400);
+    }
+
+    // Create a unique request ID on the server
+    requestId = crypto.randomUUID();
+
+    // Reserve credits
+    const { data: reservation, error: reserveError } = await admin.rpc(
+      "start_generation",
+      {
+        p_request_id: requestId,
+        p_user_id: userId,
+      },
+    );
+
+    if (reserveError) {
+      throw new Error("Could not reserve generation credits.");
+    }
+
+    const account = Array.isArray(reservation) ? reservation[0] : reservation;
+
+    if (!account?.allowed) {
+      return respond(
+        {
+          error: "You have no credits remaining.",
+          credits_remaining: account?.credits_remaining ?? 0,
+        },
+        402,
+      );
+    }
+
+    reserved = true;
+
+    // Generate content with Gemini
+    const geminiResponse = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": geminiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: prompt }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.8,
+            maxOutputTokens: 1500,
+          },
+        }),
+      },
+    );
+
+    // Read as text first: error pages are not always JSON
+    const geminiRaw = await geminiResponse.text();
+
+    if (!geminiResponse.ok) {
+      console.error(
+        "Gemini API error:",
+        JSON.stringify({
+          requestId,
+          status: geminiResponse.status,
+          body: geminiRaw.replaceAll(geminiKey, "[HIDDEN]").slice(0, 2000),
+        }),
+      );
+      throw new Error("AI generation failed. Please try again.");
+    }
+
+    const geminiData = JSON.parse(geminiRaw);
+
+    const output = geminiData.candidates?.[0]?.content?.parts
+      ?.map((part: { text?: string }) => part.text || "")
+      .join("")
+      .trim();
+
+    const finishReason = geminiData.candidates?.[0]?.finishReason;
+
+    if (!output || finishReason !== "STOP") {
+      console.error(
+        "Gemini unusual result:",
+        JSON.stringify({
+          requestId,
+          finishReason,
+          blockReason: geminiData.promptFeedback?.blockReason,
+          usage: geminiData.usageMetadata,
+        }),
+      );
+    }
+
+    if (!output) {
+      throw new Error("Gemini returned an empty response.");
+    }
+
+    // Mark request as completed
+    const { data: completed, error: completeError } = await admin.rpc(
+      "complete_generation",
+      {
+        p_request_id: requestId,
+        p_user_id: userId,
+      },
+    );
+
+    if (completeError || completed !== true) {
+      throw new Error("Could not complete generation record.");
+    }
+
+    reserved = false;
+
+    return respond({
+      success: true,
+      output,
+      request_id: requestId,
+      is_pro: account.is_pro,
+      credits_remaining: account.credits_remaining,
+    });
+  } catch (error) {
+    // Restore a reserved credit if generation failed
+    if (reserved && requestId && userId) {
+      try {
+        const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+        const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+        const admin = createClient(supabaseUrl, serviceKey);
+
+        const { error: refundError } = await admin.rpc(
+          "refund_failed_generation",
+          {
+            p_request_id: requestId,
+            p_user_id: userId,
+          },
+        );
+
+        if (refundError) {
+          console.error(
+            "Credit refund failed:",
+            requestId,
+            refundError.message,
+          );
+        }
+      } catch {
+        console.error("Credit refund needs investigation:", requestId);
+      }
+    }
+
+    console.error("Generation error:", error);
+
+    return respond(
+      {
+        error: error instanceof Error ? error.message : "Generation failed.",
+      },
+      500,
+    );
+  }
+});

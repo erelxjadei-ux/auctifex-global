@@ -1,0 +1,196 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#08090b">
+  <title>AUCTIFEX GLOBAL</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="brand">
+    <img src="assets/auctifex-logo.png" alt="AUCTIFEX logo">
+    <div>
+      <h1>AUCTIFEX</h1>
+      <span>GLOBAL</span>
+    </div>
+  </div>
+  <button id="logoutBtn" class="logout-btn hidden">Log out</button>
+</header>
+
+<main>
+  <section id="authView" class="auth-section">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <img src="assets/auctifex-logo.png" alt="AUCTIFEX">
+      </div>
+      <h2 id="authTitle">Welcome back</h2>
+      <p id="authDescription">Log in to continue to your workspace.</p>
+
+      <div class="auth-tabs">
+        <button type="button" id="loginTab" class="auth-tab active">Log in</button>
+        <button type="button" id="signupTab" class="auth-tab">Create account</button>
+      </div>
+
+      <form id="authForm">
+        <label for="email">Email address</label>
+        <input id="email" type="email" placeholder="Enter your email" required>
+
+        <label for="password">Password</label>
+        <input id="password" type="password" placeholder="Enter your password" minlength="6" required>
+
+        <button id="authSubmit" class="primary-btn" type="submit">Log in</button>
+      </form>
+      <p id="authMessage" class="message" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section id="workspaceView" class="workspace hidden">
+    <div class="welcome-row">
+      <div>
+        <p class="eyebrow">YOUR AI GROWTH WORKSPACE</p>
+        <h2>Welcome to AUCTIFEX</h2>
+        <p class="welcome-description">Create, improve and manage your professional growth.</p>
+      </div>
+      <div class="account-info">
+        <span id="planBadge" class="plan-badge">FREE PLAN</span>
+        <span class="credits-label">Credits: <strong id="creditsValue">5</strong></span>
+      </div>
+    </div>
+
+    <p id="creditsNote" class="credits-note">Your free credits are ready.</p>
+
+    <nav class="tool-tabs" aria-label="AUCTIFEX tools">
+      <button type="button" class="tool-tab active" data-tool="social">
+        <span class="tab-icon linkedin-icon">in</span>
+        <span>Social Media</span>
+      </button>
+      <button type="button" class="tool-tab" data-tool="bio">
+        <span class="tab-icon">👤</span>
+        <span>Bio Optimizer</span>
+      </button>
+      <button type="button" class="tool-tab" data-tool="proposal">
+        <span class="tab-icon">📄</span>
+        <span>Proposal Writer</span>
+      </button>
+      <button type="button" class="tool-tab" data-tool="clients">
+        <span class="tab-icon">💼</span>
+        <span>Client Tracker</span>
+      </button>
+    </nav>
+
+    <section id="generatorPanel" class="generator-panel">
+      <div class="panel-heading">
+        <p class="eyebrow" id="toolEyebrow">SOCIAL MEDIA STUDIO</p>
+        <h2 id="toolTitle">Social Media Studio</h2>
+        <p id="toolDescription">Create content for your favourite social platforms.</p>
+      </div>
+
+      <form id="generatorForm">
+        <div id="platformWrap">
+          <label for="platformSelect">Choose social media platform</label>
+          <select id="platformSelect">
+            <option value="LinkedIn">LinkedIn</option>
+            <option value="X">X</option>
+            <option value="Instagram">Instagram</option>
+            <option value="Facebook">Facebook</option>
+            <option value="TikTok">TikTok</option>
+            <option value="YouTube">YouTube</option>
+          </select>
+        </div>
+
+        <label for="contentType">What would you like to create?</label>
+        <select id="contentType"></select>
+
+        <div id="customTitleWrap" class="hidden">
+          <label for="customTitle">Enter your custom title</label>
+          <input id="customTitle" type="text" maxlength="100"
+            placeholder="Enter the title or task you want">
+        </div>
+
+        <label for="userPrompt" id="inputLabel">Describe what you want to create</label>
+        <textarea id="userPrompt" rows="7" maxlength="5000"
+          placeholder="Tell AUCTIFEX what you want to create..." required></textarea>
+
+        <div class="input-footer">
+          <span><span id="characterCount">0</span>/5000 characters</span>
+        </div>
+
+        <button id="generateBtn" class="primary-btn" type="submit">Generate with AI</button>
+      </form>
+
+      <p id="generatorMessage" class="message" aria-live="polite"></p>
+
+      <div id="resultArea" class="result-panel hidden">
+        <div class="result-heading">
+          <h3>Your result</h3>
+          <button id="copyBtn" class="secondary-btn" type="button">Copy</button>
+        </div>
+        <div id="resultText" class="result-text"></div>
+      </div>
+    </section>
+
+    <section id="clientPanel" class="client-panel hidden">
+      <div class="panel-heading">
+        <p class="eyebrow">CLIENT MANAGEMENT</p>
+        <h2>Client Tracker</h2>
+        <p>Keep track of your client relationships and project progress.</p>
+      </div>
+
+      <form id="clientForm" class="client-form">
+        <label for="clientName">Client or business name</label>
+        <input id="clientName" type="text" maxlength="100" placeholder="Enter client name" required>
+
+        <label for="clientService">Service or project</label>
+        <input id="clientService" type="text" maxlength="150" placeholder="e.g. Website design" required>
+
+        <label for="clientCategory">Client/project category</label>
+        <select id="clientCategory">
+          <option value="Freelance client">Freelance client</option>
+          <option value="Business client">Business client</option>
+          <option value="Personal project">Personal project</option>
+          <option value="Agency project">Agency project</option>
+          <option value="Custom title">Custom title</option>
+        </select>
+
+        <div id="clientCustomTitleWrap" class="hidden">
+          <label for="clientCustomTitle">Enter custom category</label>
+          <input id="clientCustomTitle" type="text" maxlength="100"
+            placeholder="Enter your own category">
+        </div>
+
+        <label for="clientStatus">Project status</label>
+        <select id="clientStatus">
+          <option value="Lead">Lead</option>
+          <option value="Contacted">Contacted</option>
+          <option value="In progress">In progress</option>
+          <option value="Completed">Completed</option>
+        </select>
+
+        <label for="clientNotes">Next step / notes</label>
+        <textarea id="clientNotes" rows="3" maxlength="1000" placeholder="Add a reminder or next step"></textarea>
+
+        <button class="primary-btn" type="submit">Add client</button>
+      </form>
+
+      <div class="client-list-heading">
+        <h3>Your clients</h3>
+        <span id="clientCount">0 clients</span>
+      </div>
+      <div id="clientList" class="client-list"></div>
+    </section>
+
+    <footer class="workspace-footer">
+      <span>AUCTIFEX GLOBAL</span>
+      <span>Built for growth.</span>
+    </footer>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
