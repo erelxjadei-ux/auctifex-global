@@ -156,7 +156,7 @@ let returnedFromPayment =
   new URLSearchParams(window.location.search).has("tx_ref");
 
 async function callPayments(body) {
-  const { data, error } = await supabaseClient.functions.invoke("payments", { body });
+  const { data, error } = await supabaseClient.functions.invoke("bright-worker", { body });
   if (error) {
     const details = await error.context?.json?.().catch(() => null);
     throw new Error(details?.error || "Payments are unavailable. Try again.");

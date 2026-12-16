@@ -1,4 +1,4 @@
-// Flutterwave payments. Deploy with "Verify JWT" OFF: Flutterwave's webhook has
+// Flutterwave payments. Live address: /functions/v1/bright-worker. Deploy with "Verify JWT" OFF: Flutterwave's webhook has
 // no Supabase login. Users are checked below; webhooks by their secret hash.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
