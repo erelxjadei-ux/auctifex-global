@@ -151,16 +151,85 @@ try {
   showMessage(authMessage, "Could not initialize the connection.");
 }
 
+// Password reset
+let recovering = window.location.hash.includes("type=recovery");
+
+function showNewPasswordForm() {
+  recovering = true;
+  showAuthentication();
+  authForm.classList.add("hidden");
+  $("forgotBtn").classList.add("hidden");
+  document.querySelector(".auth-tabs").classList.add("hidden");
+  $("newPasswordForm").classList.remove("hidden");
+  $("authTitle").textContent = "Choose a new password";
+  $("authDescription").textContent = "Enter it below, then continue.";
+}
+
+if (supabaseClient) {
+  supabaseClient.auth.onAuthStateChange(event => {
+    if (event === "PASSWORD_RECOVERY") showNewPasswordForm();
+  });
+}
+
+$("forgotBtn").addEventListener("click", async () => {
+  if (!supabaseClient) return;
+
+  const email = $("email").value.trim();
+  if (!email) {
+    showMessage(authMessage, "Type your email above, then tap Forgot password.");
+    return;
+  }
+
+  const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+    redirectTo: window.location.origin + window.location.pathname
+  });
+
+  showMessage(
+    authMessage,
+    error ? error.message : "If that email has an account, a reset link is on its way.",
+    error ? "error" : "success"
+  );
+});
+
+$("newPasswordForm").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  const { error } = await supabaseClient.auth.updateUser({
+    password: $("newPassword").value
+  });
+
+  if (error) {
+    showMessage(authMessage, error.message);
+    return;
+  }
+
+  // Reload cleanly, already signed in
+  window.location.replace(window.location.pathname);
+});
+
+function clearUserData() {
+  $("clientList").innerHTML = "";
+  $("clientCount").textContent = "0 clients";
+  $("historyList").innerHTML = "";
+  $("resultText").textContent = "";
+  $("resultSources").innerHTML = "";
+  $("resultArea").classList.add("hidden");
+  $("userPrompt").value = "";
+  $("clientForm").reset();
+}
+
 function showWorkspace() {
   authView.classList.add("hidden");
   workspaceView.classList.remove("hidden");
   $("logoutBtn").classList.remove("hidden");
+  loadHistory();
 }
 
 function showAuthentication() {
   workspaceView.classList.add("hidden");
   authView.classList.remove("hidden");
   $("logoutBtn").classList.add("hidden");
+  clearUserData();
 }
 
 async function loadProfile() {
@@ -476,6 +545,7 @@ INSTRUCTIONS:
     }
 
     showMessage($("generatorMessage"), "Your result is ready.", "success");
+    saveResult(`${toolName}: ${finalTask}`, data.output || "", data.sources || []);
 
   } catch (error) {
     console.error("Generation error:", error);
@@ -503,6 +573,70 @@ function showSources(sources) {
   });
 }
 
+// Saved results (private to each account)
+async function saveResult(title, content, sources) {
+  const { error } = await supabaseClient.from("saved_results").insert({
+    title: title.slice(0, 200),
+    content: content.slice(0, 30000),
+    sources
+  });
+
+  if (error) {
+    console.error("Save error:", error);
+    showMessage($("generatorMessage"), "Result ready, but it could not be saved. Copy it now.");
+    return;
+  }
+
+  loadHistory();
+}
+
+async function loadHistory() {
+  if (!supabaseClient || !currentUser) return;
+
+  const { data, error } = await supabaseClient
+    .from("saved_results")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(10);
+
+  const list = $("historyList");
+  list.innerHTML = "";
+
+  if (error || !data.length) {
+    list.textContent = error ? "Saved results are unavailable." : "Nothing saved yet.";
+    return;
+  }
+
+  data.forEach(item => {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "secondary-btn";
+    open.textContent =
+      `${new Date(item.created_at).toLocaleDateString()} · ${item.title}`;
+    open.addEventListener("click", () => {
+      $("resultText").textContent = item.content;
+      showSources(item.sources || []);
+      $("resultArea").classList.remove("hidden");
+      $("resultArea").scrollIntoView({ behavior: "smooth" });
+    });
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "delete-client";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", async () => {
+      if (!confirm("Delete this saved result?")) return;
+      await supabaseClient.from("saved_results").delete().eq("id", item.id);
+      loadHistory();
+    });
+
+    const row = document.createElement("div");
+    row.className = "history-row";
+    row.append(open, remove);
+    list.appendChild(row);
+  });
+}
+
 // Copy result
 $("copyBtn").addEventListener("click", async () => {
   try {
@@ -514,24 +648,42 @@ $("copyBtn").addEventListener("click", async () => {
   }
 });
 
-// Client Tracker: saved locally on this device/browser
-const CLIENT_STORAGE_KEY = "auctifex_global_clients";
+// Client Tracker: saved to the signed-in account
+const OLD_CLIENT_KEY = "auctifex_global_clients";
 
-function getClients() {
+// Offer to move clients saved on this phone by the earlier version
+async function importOldClients() {
+  let old = [];
   try {
-    return JSON.parse(localStorage.getItem(CLIENT_STORAGE_KEY) || "[]");
+    old = JSON.parse(localStorage.getItem(OLD_CLIENT_KEY) || "[]");
   } catch {
-    return [];
+    return;
   }
+
+  if (!old.length) return;
+  if (!confirm(`Add the ${old.length} client(s) saved on this phone to this account?`)) return;
+
+  const { error } = await supabaseClient.from("clients").insert(
+    old.map(({ name, service, category, status, notes }) =>
+      ({ name, service, category, status, notes }))
+  );
+
+  if (!error) localStorage.removeItem(OLD_CLIENT_KEY);
 }
 
-function saveClients(clients) {
-  localStorage.setItem(CLIENT_STORAGE_KEY, JSON.stringify(clients));
-}
+async function renderClients() {
+  if (!supabaseClient || !currentUser) return;
 
-function renderClients() {
-  const clients = getClients();
+  await importOldClients();
+
+  const { data: clients, error } = await supabaseClient
+    .from("clients")
+    .select("*")
+    .order("created_at", { ascending: false });
   const list = $("clientList");
+
+  showMessage($("clientMessage"), error ? "Your clients could not be loaded." : "");
+  if (error) return;
 
   $("clientCount").textContent =
     `${clients.length} ${clients.length === 1 ? "client" : "clients"}`;
@@ -572,9 +724,13 @@ function renderClients() {
     remove.type = "button";
     remove.className = "delete-client";
     remove.textContent = "Remove client";
-    remove.addEventListener("click", () => {
-      const updated = getClients().filter(item => item.id !== client.id);
-      saveClients(updated);
+    remove.addEventListener("click", async () => {
+      if (!confirm(`Remove ${client.name}?`)) return;
+      const { error } = await supabaseClient.from("clients").delete().eq("id", client.id);
+      if (error) {
+        showMessage($("clientMessage"), "Could not remove the client.");
+        return;
+      }
       renderClients();
     });
 
@@ -583,7 +739,7 @@ function renderClients() {
   });
 }
 
-$("clientForm").addEventListener("submit", event => {
+$("clientForm").addEventListener("submit", async event => {
   event.preventDefault();
 
   const name = $("clientName").value.trim();
@@ -602,10 +758,7 @@ $("clientForm").addEventListener("submit", event => {
     ? customCategory
     : categoryChoice;
 
-  const clients = getClients();
-
-  clients.unshift({
-    id: Date.now().toString(),
+  const { error } = await supabaseClient.from("clients").insert({
     name,
     service,
     category,
@@ -613,7 +766,12 @@ $("clientForm").addEventListener("submit", event => {
     notes: $("clientNotes").value.trim()
   });
 
-  saveClients(clients);
+  if (error) {
+    console.error("Client save error:", error);
+    showMessage($("clientMessage"), "Could not save the client. Try again.");
+    return;
+  }
+
   $("clientForm").reset();
   $("clientCustomTitleWrap").classList.add("hidden");
   renderClients();
@@ -631,7 +789,9 @@ async function initializeApp() {
 
     if (error) throw error;
 
-    if (data.session) {
+    if (recovering) {
+      showNewPasswordForm();
+    } else if (data.session) {
       currentUser = data.session.user;
       await loadProfile();
       showWorkspace();
