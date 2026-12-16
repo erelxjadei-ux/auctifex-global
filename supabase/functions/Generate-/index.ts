@@ -194,16 +194,23 @@ what the user described (for example, no such match on that date), say so in one
 sentence instead of writing about a different one. Do not guess beyond these results.`;
     }
 
-    // Generate content with Gemini. If the main model is busy, use the backup.
-    const attempts = [
-      { model: "gemini-3.8-flash", timeout: 50_000 },
-      { model: "gemini-3.5-flash-lite", timeout: 40_000 },
+    // Generate content with Gemini. If a model is busy or out of free quota,
+    // try the next one. The deadline leaves time to refund before shutdown.
+    const models = [
+      "gemini-3.8-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
     ];
+    const deadline = Date.now() + 100_000;
 
     let geminiRaw = "";
     let failedStatus = 0;
 
-    for (const { model, timeout } of attempts) {
+    for (const model of models) {
+      const timeout = Math.min(40_000, deadline - Date.now());
+      if (timeout < 5_000) break;
+
       try {
         const geminiResponse = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -246,8 +253,8 @@ sentence instead of writing about a different one. Do not guess beyond these res
           }),
         );
 
-        // Only busy or limit errors are worth trying on another model
-        if (![429, 500, 502, 503, 504].includes(failedStatus)) break;
+        // A rejected key or permission fails on every model, so stop there
+        if ([401, 403].includes(failedStatus)) break;
       } catch (error) {
         if (!(error instanceof Error && error.name === "TimeoutError")) {
           throw error;
