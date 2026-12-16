@@ -1,0 +1,13 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "com.auctifex.global"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.auctifex.global"
+        minSdk 24
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+        versionName "1.0"
+    }
+}
