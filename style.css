@@ -553,3 +553,9 @@ textarea {
 .history-row .delete-client {
   margin-top: 0;
 }
+
+.buy-panel {
+  display: grid;
+  gap: 9px;
+  margin-top: 10px;
+}

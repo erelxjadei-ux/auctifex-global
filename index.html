@@ -73,6 +73,16 @@
 
     <p id="creditsNote" class="credits-note">Your free credits are ready.</p>
 
+    <button type="button" id="buyBtn" class="secondary-btn">Get credits / Pro</button>
+
+    <div id="buyPanel" class="buy-panel hidden">
+      <button type="button" class="secondary-btn buy-option" data-product="small">20 credits · ₦1,000</button>
+      <button type="button" class="secondary-btn buy-option" data-product="big">60 credits · ₦2,500</button>
+      <button type="button" class="secondary-btn buy-option" data-product="pro">Pro: 200 credits + PRO badge for 30 days · ₦5,000</button>
+      <button type="button" id="checkPaymentBtn" class="text-link">I paid but don't see my credits</button>
+    </div>
+    <p id="buyMessage" class="message" aria-live="polite"></p>
+
     <nav class="tool-tabs" aria-label="AUCTIFEX tools">
       <button type="button" class="tool-tab active" data-tool="social">
         <span class="tab-icon linkedin-icon">in</span>

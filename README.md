@@ -9,3 +9,5 @@ Secrets live in Supabase Edge Function Secrets and are never committed.
 Changes to the Edge Function must also be deployed in Supabase.
 
 Database tables for clients and saved results: run `supabase/migrations/20261216_clients_and_history.sql` in the Supabase SQL Editor.
+
+Payments: run `supabase/migrations/20261216_payments.sql`, then deploy `supabase/functions/payments/` with "Verify JWT" off.

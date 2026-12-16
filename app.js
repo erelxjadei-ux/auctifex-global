@@ -151,6 +151,59 @@ try {
   showMessage(authMessage, "Could not initialize the connection.");
 }
 
+// Payments (Flutterwave)
+let returnedFromPayment =
+  new URLSearchParams(window.location.search).has("tx_ref");
+
+async function callPayments(body) {
+  const { data, error } = await supabaseClient.functions.invoke("payments", { body });
+  if (error) {
+    const details = await error.context?.json?.().catch(() => null);
+    throw new Error(details?.error || "Payments are unavailable. Try again.");
+  }
+  return data;
+}
+
+async function checkPayment() {
+  showMessage($("buyMessage"), "Checking your payment...", "success");
+
+  try {
+    const { added } = await callPayments({ action: "check" });
+    await loadProfile();
+    showMessage(
+      $("buyMessage"),
+      added
+        ? "Payment confirmed. Your credits have been added."
+        : "No completed payment found yet. If you were charged, check again in a few minutes.",
+      added ? "success" : "error"
+    );
+  } catch (error) {
+    showMessage($("buyMessage"), error.message);
+  }
+}
+
+$("buyBtn").addEventListener("click", () => $("buyPanel").classList.toggle("hidden"));
+$("checkPaymentBtn").addEventListener("click", checkPayment);
+
+document.querySelectorAll(".buy-option").forEach(button => {
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    showMessage($("buyMessage"), "Opening the payment page...", "success");
+
+    try {
+      const { link } = await callPayments({
+        action: "checkout",
+        product: button.dataset.product
+      });
+      window.location.href = link;
+    } catch (error) {
+      showMessage($("buyMessage"), error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
+
 // Password reset
 let recovering = window.location.hash.includes("type=recovery");
 
@@ -216,6 +269,8 @@ function clearUserData() {
   $("resultArea").classList.add("hidden");
   $("userPrompt").value = "";
   $("clientForm").reset();
+  $("buyPanel").classList.add("hidden");
+  $("buyMessage").textContent = "";
 }
 
 function showWorkspace() {
@@ -223,6 +278,11 @@ function showWorkspace() {
   workspaceView.classList.remove("hidden");
   $("logoutBtn").classList.remove("hidden");
   loadHistory();
+  if (returnedFromPayment) {
+    returnedFromPayment = false;
+    window.history.replaceState({}, "", window.location.pathname);
+    checkPayment();
+  }
 }
 
 function showAuthentication() {
@@ -255,11 +315,13 @@ function updateAccountDisplay() {
   if (!currentProfile) return;
 
   $("creditsValue").textContent = currentProfile.credits_remaining ?? 0;
-  $("planBadge").textContent = currentProfile.is_pro ? "PRO PLAN" : "FREE PLAN";
+  const proActive = new Date(currentProfile.pro_until || 0) > new Date();
+  $("planBadge").textContent =
+    currentProfile.is_pro || proActive ? "PRO PLAN" : "FREE PLAN";
 
   $("creditsNote").textContent = currentProfile.is_pro
     ? "You have unlimited generation."
-    : `${currentProfile.credits_remaining ?? 0} free credits remaining.`;
+    : `${currentProfile.credits_remaining ?? 0} credits remaining.`;
 }
 
 function fillContentOptions(options) {
