@@ -12,6 +12,7 @@
 <body>
 
 <header class="site-header">
+  <button id="menuBtn" class="menu-btn hidden" aria-label="Open menu">☰</button>
   <div class="brand">
     <img src="assets/auctifex-logo.png" alt="AUCTIFEX logo">
     <div>
@@ -21,6 +22,16 @@
   </div>
   <button id="logoutBtn" class="logout-btn hidden">Log out</button>
 </header>
+
+<div id="menuOverlay" class="menu-overlay hidden">
+  <aside class="menu-panel" aria-label="Menu">
+    <div class="menu-heading">
+      <h3>History</h3>
+      <button type="button" id="menuClose" class="secondary-btn" aria-label="Close menu">✕</button>
+    </div>
+    <div id="historyList"></div>
+  </aside>
+</div>
 
 <main>
   <section id="authView" class="auth-section">
@@ -157,11 +168,6 @@
         </div>
         <div id="resultText" class="result-text"></div>
         <ul id="resultSources" class="result-sources"></ul>
-      </div>
-
-      <div class="history-area">
-        <h3>Saved results</h3>
-        <div id="historyList"></div>
       </div>
     </section>
 

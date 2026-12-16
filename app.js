@@ -277,6 +277,7 @@ function showWorkspace() {
   authView.classList.add("hidden");
   workspaceView.classList.remove("hidden");
   $("logoutBtn").classList.remove("hidden");
+  $("menuBtn").classList.remove("hidden");
   loadHistory();
   if (returnedFromPayment) {
     returnedFromPayment = false;
@@ -289,6 +290,8 @@ function showAuthentication() {
   workspaceView.classList.add("hidden");
   authView.classList.remove("hidden");
   $("logoutBtn").classList.add("hidden");
+  $("menuBtn").classList.add("hidden");
+  $("menuOverlay").classList.add("hidden");
   clearUserData();
 }
 
@@ -398,7 +401,20 @@ function selectTool(tool) {
 }
 
 document.querySelectorAll(".tool-tab").forEach(button => {
-  button.addEventListener("click", () => selectTool(button.dataset.tool));
+  button.addEventListener("click", () => {
+    selectTool(button.dataset.tool);
+    window.scrollTo(0, 0);
+  });
+});
+
+// Menu (History)
+$("menuBtn").addEventListener("click", () => {
+  $("menuOverlay").classList.remove("hidden");
+  loadHistory();
+});
+$("menuClose").addEventListener("click", () => $("menuOverlay").classList.add("hidden"));
+$("menuOverlay").addEventListener("click", event => {
+  if (event.target === $("menuOverlay")) $("menuOverlay").classList.add("hidden");
 });
 
 $("platformSelect").addEventListener("change", updatePlatformOptions);
@@ -659,13 +675,13 @@ async function loadHistory() {
     .from("saved_results")
     .select("*")
     .order("created_at", { ascending: false })
-    .limit(10);
+    .limit(30);
 
   const list = $("historyList");
   list.innerHTML = "";
 
   if (error || !data.length) {
-    list.textContent = error ? "Saved results are unavailable." : "Nothing saved yet.";
+    list.textContent = error ? "History is unavailable." : "No history yet.";
     return;
   }
 
@@ -676,6 +692,9 @@ async function loadHistory() {
     open.textContent =
       `${new Date(item.created_at).toLocaleDateString()} · ${item.title}`;
     open.addEventListener("click", () => {
+      $("menuOverlay").classList.add("hidden");
+      // The result box lives in the writing tools, not Client Tracker
+      if (activeTool === "clients") selectTool("social");
       $("resultText").textContent = item.content;
       showSources(item.sources || []);
       $("resultArea").classList.remove("hidden");

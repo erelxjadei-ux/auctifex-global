@@ -534,10 +534,6 @@ textarea {
   text-decoration: underline;
 }
 
-.history-area {
-  margin-top: 25px;
-}
-
 .history-row {
   display: flex;
   gap: 8px;
@@ -558,4 +554,59 @@ textarea {
   display: grid;
   gap: 9px;
   margin-top: 10px;
+}
+
+.menu-btn {
+  margin-right: 12px;
+  border: 0;
+  background: none;
+  color: var(--silver);
+  font-size: 26px;
+}
+
+.brand {
+  margin-right: auto;
+}
+
+.menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #000a;
+}
+
+.menu-panel {
+  width: min(86%, 360px);
+  height: 100%;
+  overflow-y: auto;
+  padding: 18px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.menu-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Four tools as a bottom tab bar */
+.tool-tabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  margin: 0;
+  border-radius: 0;
+  border-width: 1px 0 0;
+  padding-bottom: calc(6px + env(safe-area-inset-bottom));
+}
+
+.tool-tab {
+  min-height: 60px;
+}
+
+.workspace {
+  padding-bottom: 110px;
 }
