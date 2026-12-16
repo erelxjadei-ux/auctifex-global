@@ -478,7 +478,7 @@ authForm.addEventListener("submit", async event => {
     if (authMode === "signup" && !result.data.session) {
       showMessage(
         authMessage,
-        "Account created. Check your email to confirm your account, then log in.",
+        "Check your email to confirm your account. No email? You may already have an account: log in, or tap Forgot password.",
         "success"
       );
       return;
