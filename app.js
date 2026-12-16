@@ -410,6 +410,10 @@ $("generatorForm").addEventListener("submit", async event => {
     ? customTitle
     : selectedType;
 
+  const lengthRule = activeTool === "proposal"
+    ? `Write a complete, detailed proposal of about 600 to 900 words with these sections: Introduction, Understanding the Client's Needs, Proposed Solution, Scope and Deliverables, Timeline (broken into stages), Investment and Payment Terms, Client Responsibilities, Why Work With Me, Next Steps. Explain how each part benefits the client. Do not just list the user's details back. For anything not supplied, such as payment terms, suggest it and mark it (suggested). Sign it as [Your name], never as AUCTIFEX GLOBAL.`
+    : "Keep it short unless the task needs length or the user asks for it. An X post or reply must be under 280 characters.";
+
   const prompt = `
 You are AUCTIFEX GLOBAL, a professional AI growth assistant.
 
@@ -425,10 +429,10 @@ INSTRUCTIONS:
 - Adapt the tone, structure and format to the selected task.
 - For social media, adapt the writing style to the selected platform.
 - Give ONE result only. No alternative options, introduction, explanation or extra tips.
-- Keep it short unless the task needs length or the user asks for it. An X post or reply must be under 280 characters.
+- ${lengthRule}
 - Do not invent facts about the user, their experience or their business.
 - Do not name players, venues, scores, dates, prices or statistics unless they appear in the user's instructions or in search results provided below.
-- Use clear formatting.
+- Use plain text with clear headings. No Markdown symbols such as **, ### or ---.
 - Make the result ready for the user to review and edit.
 `;
 
