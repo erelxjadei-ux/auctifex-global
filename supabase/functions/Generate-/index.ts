@@ -194,47 +194,75 @@ what the user described (for example, no such match on that date), say so in one
 sentence instead of writing about a different one. Do not guess beyond these results.`;
     }
 
-    // Generate content with Gemini
-    const geminiResponse = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
-      {
-        method: "POST",
-        // Give up before Supabase kills the function, so the refund can run
-        signal: AbortSignal.timeout(60_000),
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": geminiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: finalPrompt }],
+    // Generate content with Gemini. If the main model is busy, use the backup.
+    const attempts = [
+      { model: "gemini-3.8-flash", timeout: 50_000 },
+      { model: "gemini-3.5-flash-lite", timeout: 40_000 },
+    ];
+
+    let geminiRaw = "";
+    let failedStatus = 0;
+
+    for (const { model, timeout } of attempts) {
+      try {
+        const geminiResponse = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: "POST",
+            // Give up before Supabase kills the function, so the refund can run
+            signal: AbortSignal.timeout(timeout),
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": geminiKey,
             },
-          ],
-          generationConfig: {
-            temperature: 0.8,
-            maxOutputTokens: 4096,
-            // Less thinking means faster replies
-            thinkingConfig: { thinkingLevel: "low" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: finalPrompt }] }],
+              generationConfig: {
+                temperature: 0.8,
+                maxOutputTokens: 4096,
+                // Less thinking means faster replies
+                thinkingConfig: { thinkingLevel: "low" },
+              },
+            }),
           },
-        }),
-      },
-    );
+        );
 
-    // Read as text first: error pages are not always JSON
-    const geminiRaw = await geminiResponse.text();
+        // Read as text first: error pages are not always JSON
+        const text = await geminiResponse.text();
 
-    if (!geminiResponse.ok) {
-      console.error(
-        "Gemini API error:",
-        JSON.stringify({
-          requestId,
-          status: geminiResponse.status,
-          body: geminiRaw.replaceAll(geminiKey, "[HIDDEN]").slice(0, 2000),
-        }),
+        if (geminiResponse.ok) {
+          geminiRaw = text;
+          break;
+        }
+
+        failedStatus = geminiResponse.status;
+        console.error(
+          "Gemini API error:",
+          JSON.stringify({
+            requestId,
+            model,
+            status: failedStatus,
+            body: text.replaceAll(geminiKey, "[HIDDEN]").slice(0, 2000),
+          }),
+        );
+
+        // Only busy or limit errors are worth trying on another model
+        if (![429, 500, 502, 503, 504].includes(failedStatus)) break;
+      } catch (error) {
+        if (!(error instanceof Error && error.name === "TimeoutError")) {
+          throw error;
+        }
+        failedStatus = 504;
+        console.error("Gemini API timeout:", requestId, model);
+      }
+    }
+
+    if (!geminiRaw) {
+      throw new Error(
+        failedStatus === 429
+          ? "AI usage limit reached. Please try again later."
+          : `AI generation failed (code ${failedStatus}). Please try again.`,
       );
-      throw new Error("AI generation failed. Please try again.");
     }
 
     const geminiData = JSON.parse(geminiRaw);
