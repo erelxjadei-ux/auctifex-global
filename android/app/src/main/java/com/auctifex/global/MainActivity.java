@@ -1,21 +1,33 @@
 package com.auctifex.global;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import java.io.OutputStream;
 
 public class MainActivity extends Activity {
     private static final String HOME = "https://erelxjadei-ux.github.io/auctifex-global/";
     private static final String HOST = "erelxjadei-ux.github.io";
     private WebView web;
+    // True only while our own site is showing; other pages may not use the file bridge
+    private volatile boolean onOurSite;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -28,7 +40,14 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true); // keeps the user logged in
         web.setWebChromeClient(new WebChromeClient()); // shows confirm() boxes
+        web.addJavascriptInterface(new Files(), "AndroidFiles");
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                Uri uri = Uri.parse(url);
+                onOurSite = "https".equals(uri.getScheme()) && HOST.equals(uri.getHost());
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -59,6 +78,52 @@ public class MainActivity extends Activity {
         });
 
         if (state == null || web.restoreState(state) == null) web.loadUrl(HOME);
+    }
+
+    private class Files {
+        @JavascriptInterface
+        public void saveFile(String name, String mime, String base64, boolean share) {
+            if (!onOurSite) return;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                tell("Saving files needs Android 10 or newer.");
+                return;
+            }
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, name.replaceAll("[/\\\\:*?\"<>|]", " "));
+                values.put(MediaStore.Downloads.MIME_TYPE, mime);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri file = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                try (OutputStream out = getContentResolver().openOutputStream(file)) {
+                    out.write(Base64.decode(base64, Base64.DEFAULT));
+                }
+                if (!share) {
+                    tell("Saved to your Downloads folder.");
+                    return;
+                }
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(mime);
+                send.putExtra(Intent.EXTRA_STREAM, file);
+                send.setClipData(ClipData.newRawUri(name, file));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(send, "Share with"));
+            } catch (Exception error) {
+                tell("Could not save the file.");
+            }
+        }
+
+        @JavascriptInterface
+        public void shareText(String text) {
+            if (!onOurSite) return;
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(send, "Share with"));
+        }
+    }
+
+    private void tell(String message) {
+        runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
     }
 
     private void openOutside(Uri uri) {

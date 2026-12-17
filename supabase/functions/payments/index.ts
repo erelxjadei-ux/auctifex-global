@@ -4,11 +4,15 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const APP_URL = "https://erelxjadei-ux.github.io/auctifex-global/";
 
-// Prices live on the server so nobody can change them from the browser
+// Prices (naira) live on the server so nobody can change them from the browser.
+// "credits" for Pro plans is the 30-day allowance.
 const PRODUCTS: Record<string, { amount: number; credits: number }> = {
-  small: { amount: 1000, credits: 20 },
-  big: { amount: 2500, credits: 60 },
-  pro: { amount: 5000, credits: 200 },
+  pack100: { amount: 4200, credits: 100 },
+  social: { amount: 5600, credits: 150 },
+  bio: { amount: 5600, credits: 150 },
+  proposal: { amount: 5600, credits: 150 },
+  clients: { amount: 5600, credits: 0 },
+  all: { amount: 16800, credits: 500 },
 };
 
 const cors = {
@@ -96,6 +100,15 @@ Deno.serve(async (req) => {
     const { data: auth } = await admin.auth.getUser(token);
     const user = auth?.user;
     if (!user) return respond({ error: "Please log in first." }, 401);
+
+    if (body.action === "delete_account") {
+      const { error } = await admin.auth.admin.deleteUser(user.id);
+      if (error) {
+        console.error("Delete account error:", error.message);
+        throw new Error("Could not delete the account. Contact support.");
+      }
+      return respond({ deleted: true });
+    }
 
     if (body.action === "checkout") {
       const product = PRODUCTS[body.product];

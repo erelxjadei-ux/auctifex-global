@@ -9,13 +9,13 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=4">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 
 <header class="site-header">
-  <button id="menuBtn" class="menu-btn hidden" aria-label="Open menu">☰</button>
+  <button type="button" id="menuBtn" class="menu-btn" aria-label="Open menu">☰</button>
   <div class="brand">
     <img src="assets/auctifex-logo.png" alt="AUCTIFEX logo">
     <div>
@@ -23,22 +23,34 @@
       <span>GLOBAL</span>
     </div>
   </div>
-  <button id="logoutBtn" class="logout-btn hidden">Log out</button>
+  <button type="button" id="headerBtn" class="secondary-btn header-btn">Log in</button>
 </header>
 
 <div id="menuOverlay" class="menu-overlay hidden">
   <aside class="menu-panel" aria-label="Menu">
     <div class="menu-heading">
-      <h3>History</h3>
+      <h3>Menu</h3>
       <button type="button" id="menuClose" class="secondary-btn" aria-label="Close menu">✕</button>
     </div>
-    <div id="historyList"></div>
+    <nav class="menu-list">
+      <button type="button" data-view="home">Home</button>
+      <button type="button" data-view="history">History</button>
+      <button type="button" data-view="business">Business profile</button>
+      <button type="button" data-view="plans">Plans &amp; credits</button>
+      <button type="button" data-view="settings">Account &amp; settings</button>
+      <button type="button" data-view="support">Support</button>
+      <a href="privacy.html">Privacy</a>
+      <a href="terms.html">Terms &amp; refunds</a>
+      <button type="button" id="logoutBtn" class="hidden">Log out</button>
+      <button type="button" id="menuLogin">Log in or create account</button>
+    </nav>
   </aside>
 </div>
 
 <main>
-  <section id="authView" class="auth-section">
+  <section id="authView" class="auth-section hidden">
     <div class="auth-card">
+      <button type="button" class="text-link back-btn">← Back</button>
       <div class="auth-logo">
         <img src="assets/auctifex-logo.png" alt="AUCTIFEX">
       </div>
@@ -73,31 +85,7 @@
     </div>
   </section>
 
-  <section id="workspaceView" class="workspace hidden">
-    <div class="welcome-row">
-      <div>
-        <p class="eyebrow">YOUR AI GROWTH WORKSPACE</p>
-        <h2>Welcome to AUCTIFEX</h2>
-        <p class="welcome-description">Create, improve and manage your professional growth.</p>
-      </div>
-      <div class="account-info">
-        <span id="planBadge" class="plan-badge">FREE PLAN</span>
-        <span class="credits-label">Credits: <strong id="creditsValue">5</strong></span>
-      </div>
-    </div>
-
-    <p id="creditsNote" class="credits-note">Your free credits are ready.</p>
-
-    <button type="button" id="buyBtn" class="secondary-btn">Get credits / Pro</button>
-
-    <div id="buyPanel" class="buy-panel hidden">
-      <button type="button" class="secondary-btn buy-option" data-product="small">20 credits · ₦1,000</button>
-      <button type="button" class="secondary-btn buy-option" data-product="big">60 credits · ₦2,500</button>
-      <button type="button" class="secondary-btn buy-option" data-product="pro">Pro: 200 credits + PRO badge for 30 days · ₦5,000</button>
-      <button type="button" id="checkPaymentBtn" class="text-link">I paid but don't see my credits</button>
-    </div>
-    <p id="buyMessage" class="message" aria-live="polite"></p>
-
+  <section id="workspaceView" class="workspace">
     <nav class="tool-tabs" aria-label="AUCTIFEX tools">
       <button type="button" class="tool-tab active" data-tool="social">
         <span class="tab-icon linkedin-icon">in</span>
@@ -154,12 +142,19 @@
           <span><span id="characterCount">0</span>/5000 characters</span>
         </div>
 
+        <fieldset class="length-picker">
+          <legend>Answer length</legend>
+          <label><input type="radio" name="answerLength" value="short" checked><span>Short</span></label>
+          <label><input type="radio" name="answerLength" value="long"><span>Long</span></label>
+        </fieldset>
+
         <label class="research-toggle">
           <input id="researchToggle" type="checkbox">
           <span>Research the web first (don't include private details)</span>
         </label>
 
-        <button id="generateBtn" class="primary-btn" type="submit">Generate with AI</button>
+        <button id="generateBtn" class="primary-btn" type="submit">Generate with AI · 1 credit</button>
+        <p id="creditsNote" class="credits-note"></p>
       </form>
 
       <p id="generatorMessage" class="message" aria-live="polite"></p>
@@ -171,6 +166,16 @@
         </div>
         <div id="resultText" class="result-text"></div>
         <ul id="resultSources" class="result-sources"></ul>
+        <div class="chip-row">
+          <button type="button" id="shareTextBtn" class="secondary-btn">Share</button>
+          <button type="button" id="pdfBtn" class="secondary-btn">PDF</button>
+          <button type="button" id="wordBtn" class="secondary-btn">Word</button>
+        </div>
+        <div class="chip-row">
+          <button type="button" class="secondary-btn refine-btn" data-refine="shorter">Shorter</button>
+          <button type="button" class="secondary-btn refine-btn" data-refine="formal">More formal</button>
+          <button type="button" class="secondary-btn refine-btn" data-refine="rewrite">Rewrite</button>
+        </div>
       </div>
     </section>
 
@@ -214,26 +219,136 @@
         <label for="clientNotes">Next step / notes</label>
         <textarea id="clientNotes" rows="3" maxlength="1000" placeholder="Add a reminder or next step"></textarea>
 
-        <button class="primary-btn" type="submit">Add client</button>
+        <label for="clientFollowUp">Follow-up date <span id="followUpPro" class="pro-tag">PRO</span></label>
+        <input id="clientFollowUp" type="date">
+
+        <button id="clientSubmit" class="primary-btn" type="submit">Add client</button>
+        <button type="button" id="clientCancel" class="text-link hidden">Cancel editing</button>
       </form>
 
       <div class="client-list-heading">
         <h3>Your clients</h3>
         <span id="clientCount">0 clients</span>
       </div>
+      <input id="clientSearch" type="search" placeholder="Search clients">
+      <button type="button" id="clientExport" class="text-link">Export to Excel</button>
       <p id="clientMessage" class="message" aria-live="polite"></p>
       <div id="clientList" class="client-list"></div>
     </section>
+  </section>
 
-    <footer class="workspace-footer">
-      <span>AUCTIFEX GLOBAL</span>
-      <a class="text-link" href="privacy.html">Privacy</a>
-      <a class="text-link" href="terms.html">Terms &amp; refunds</a>
-      <span>Built for growth.</span>
-    </footer>
+  <section id="historyView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>History</h2>
+    <button type="button" id="historyExport" class="text-link">Export to Excel</button>
+    <div id="historyList"></div>
+  </section>
+
+  <section id="businessView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>Business profile</h2>
+    <p class="welcome-description">AUCTIFEX uses this when writing your proposals, bios and posts.</p>
+    <form id="businessForm">
+      <label for="bizName">Your name or business name</label>
+      <input id="bizName" maxlength="100">
+      <label for="bizAbout">About you</label>
+      <textarea id="bizAbout" rows="3" maxlength="1000" placeholder="Experience, skills, who you help"></textarea>
+      <label for="bizServices">Services</label>
+      <textarea id="bizServices" rows="3" maxlength="1000"></textarea>
+      <label for="bizPrices">Prices</label>
+      <textarea id="bizPrices" rows="3" maxlength="1000" placeholder="e.g. Website design from ₦150,000"></textarea>
+      <label for="bizContact">Contact details to sign with</label>
+      <input id="bizContact" maxlength="200">
+      <button class="primary-btn" type="submit">Save profile</button>
+    </form>
+    <p id="bizMessage" class="message" aria-live="polite"></p>
+  </section>
+
+  <section id="plansView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>Plans &amp; credits</h2>
+    <p id="balanceText" class="balance"></p>
+    <p class="welcome-description">A short answer uses 1 credit. A long answer adds 1, and web research adds 1.</p>
+    <p id="buyMessage" class="message" aria-live="polite"></p>
+    <article class="client-card"><h4>Free · ₦0</h4><p>5 credits once and up to 5 clients.</p></article>
+    <article class="client-card">
+      <h4>100 credits · ₦4,200</h4>
+      <p>Use on any writing tool. They do not expire.</p>
+      <button type="button" class="secondary-btn buy-option" data-product="pack100">Buy</button>
+    </article>
+    <article class="client-card">
+      <h4>Social Media Pro · ₦5,600</h4>
+      <p>150 Social Media credits for 30 days.</p>
+      <button type="button" class="secondary-btn buy-option" data-product="social">Buy</button>
+    </article>
+    <article class="client-card">
+      <h4>Bio Optimizer Pro · ₦5,600</h4>
+      <p>150 Bio Optimizer credits for 30 days.</p>
+      <button type="button" class="secondary-btn buy-option" data-product="bio">Buy</button>
+    </article>
+    <article class="client-card">
+      <h4>Proposal Writer Pro · ₦5,600</h4>
+      <p>150 Proposal Writer credits for 30 days.</p>
+      <button type="button" class="secondary-btn buy-option" data-product="proposal">Buy</button>
+    </article>
+    <article class="client-card">
+      <h4>Client Tracker Pro · ₦5,600</h4>
+      <p>Unlimited clients and follow-up dates for 30 days.</p>
+      <button type="button" class="secondary-btn buy-option" data-product="clients">Buy</button>
+    </article>
+    <article class="client-card">
+      <h4>All-tools Pro · ₦16,800</h4>
+      <p>500 credits for all writing tools, plus Client Tracker Pro, for 30 days.</p>
+      <button type="button" class="secondary-btn buy-option" data-product="all">Buy</button>
+    </article>
+    <p class="welcome-description">One-time payments. Nothing renews automatically.</p>
+    <button type="button" id="checkPaymentBtn" class="text-link">I paid but don't see my purchase</button>
+  </section>
+
+  <section id="settingsView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>Account &amp; settings</h2>
+    <p id="accountEmail" class="balance"></p>
+    <label for="defaultLength">Default answer length</label>
+    <select id="defaultLength">
+      <option value="auto">Automatic (long for proposals)</option>
+      <option value="short">Short</option>
+      <option value="long">Long</option>
+    </select>
+    <form id="passwordForm">
+      <label for="changePassword">Change password</label>
+      <input id="changePassword" type="password" minlength="6" autocomplete="new-password" placeholder="New password" required>
+      <button class="primary-btn" type="submit">Save password</button>
+    </form>
+    <p id="settingsMessage" class="message" aria-live="polite"></p>
+    <div class="client-card danger-zone">
+      <h4>Delete account</h4>
+      <p>This permanently removes your account, clients, history and unused credits.</p>
+      <label for="deleteConfirm">Type DELETE to confirm</label>
+      <input id="deleteConfirm" autocomplete="off">
+      <button type="button" id="deleteAccountBtn" class="delete-client">Delete my account</button>
+    </div>
+  </section>
+
+  <section id="supportView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>Support</h2>
+    <p class="welcome-description">Tell us what you were doing and what you saw. Never send your password or card details.</p>
+    <p><a class="text-link" href="mailto:erelxjadei@gmail.com?subject=AUCTIFEX%20support">Email erelxjadei@gmail.com</a></p>
   </section>
 </main>
 
-<script src="app.js?v=3"></script>
+<div id="sheet" class="menu-overlay sheet-overlay hidden">
+  <div class="sheet">
+    <p id="sheetTitle"></p>
+    <button type="button" id="sheetSave" class="secondary-btn">Save to phone</button>
+    <button type="button" id="sheetShare" class="secondary-btn">Share to another app</button>
+    <button type="button" id="sheetCancel" class="text-link">Cancel</button>
+  </div>
+</div>
+<p id="toast" class="toast hidden" aria-live="polite"></p>
+
+<script src="files.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

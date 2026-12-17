@@ -610,3 +610,164 @@ textarea {
 .workspace {
   padding-bottom: 110px;
 }
+
+/* Header, pages and result actions */
+.header-btn {
+  padding: 8px 12px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.site-header {
+  padding-left: 4%;
+  padding-right: 4%;
+}
+
+.workspace {
+  padding-top: 18px;
+}
+
+.page h2 {
+  margin: 8px 0 14px;
+}
+
+.menu-list {
+  display: grid;
+  margin-top: 8px;
+}
+
+.menu-list button,
+.menu-list a {
+  padding: 14px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--silver);
+  font-size: 15px;
+  text-align: left;
+  text-decoration: none;
+}
+
+.length-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 17px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.length-picker legend {
+  margin-bottom: 8px;
+  color: var(--silver);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.length-picker label {
+  margin: 0;
+}
+
+.length-picker input {
+  position: absolute;
+  opacity: 0;
+}
+
+.length-picker span {
+  display: block;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.length-picker input:checked + span {
+  color: var(--white);
+  background: #292e37;
+  border-color: #656c77;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.chip-row .secondary-btn {
+  flex: 1;
+  padding: 9px 8px;
+  font-size: 13px;
+}
+
+.chip-row .delete-client {
+  margin-top: 0;
+}
+
+.secondary-btn:disabled {
+  opacity: 0.55;
+}
+
+.balance {
+  white-space: pre-line;
+  line-height: 1.8;
+}
+
+.pro-tag {
+  padding: 2px 6px;
+  border: 1px solid #777e89;
+  border-radius: 8px;
+  font-size: 9px;
+  letter-spacing: 1px;
+}
+
+input:disabled {
+  opacity: 0.5;
+}
+
+input[type="date"] {
+  color-scheme: dark;
+}
+
+.due {
+  color: #e8c47a !important;
+  font-weight: 700;
+}
+
+.danger-zone {
+  margin-top: 30px;
+  border-color: #744747;
+}
+
+.sheet-overlay {
+  display: flex;
+  align-items: flex-end;
+  z-index: 30;
+}
+
+.sheet {
+  width: 100%;
+  display: grid;
+  gap: 10px;
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  border-radius: 15px 15px 0 0;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.toast {
+  position: fixed;
+  left: 14px;
+  right: 14px;
+  bottom: 96px;
+  z-index: 40;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #292e37;
+  font-size: 13px;
+  text-align: center;
+}

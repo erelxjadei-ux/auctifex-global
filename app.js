@@ -1,4 +1,3 @@
-
 const SUPABASE_URL = "https://cbveezxuiypsgfynifgb.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_xWJ62kVBKhk8nCb2gxvVfw_1pDdj076";
 
@@ -10,8 +9,6 @@ let activeTool = "social";
 
 const $ = id => document.getElementById(id);
 
-const authView = $("authView");
-const workspaceView = $("workspaceView");
 const authForm = $("authForm");
 const authMessage = $("authMessage");
 const authSubmit = $("authSubmit");
@@ -108,6 +105,13 @@ const toolConfigs = {
   }
 };
 
+let currentBusiness = null;
+let lastResult = null; // what the result box is showing, for refine and export
+let editingClient = null;
+let clientCache = [];
+let historyCache = [];
+let pendingLogin = null; // where to return after logging in
+
 function showMessage(element, message, type = "error") {
   if (!element) return;
   element.textContent = message;
@@ -151,7 +155,203 @@ try {
   showMessage(authMessage, "Could not initialize the connection.");
 }
 
-// Payments (Flutterwave)
+// ---------- Pages ----------
+const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support"];
+const NEEDS_LOGIN = ["history", "business", "settings"];
+const viewElement = view => $(view === "home" ? "workspaceView" : view + "View");
+
+function showView(view) {
+  if (NEEDS_LOGIN.includes(view) && !currentUser) view = "home";
+  if (view === "auth" && currentUser && !recovering) view = "home";
+  VIEWS.forEach(name => viewElement(name).classList.toggle("hidden", name !== view));
+  $("menuOverlay").classList.add("hidden");
+  $("sheet").classList.add("hidden");
+  window.scrollTo(0, 0);
+
+  if (view === "history") loadHistory();
+  if (view === "business") fillBusinessForm();
+  if (view === "plans") updateAccountDisplay();
+  if (view === "settings") {
+    $("accountEmail").textContent = currentUser.email || "";
+    showMessage($("settingsMessage"), "");
+  }
+  if (view === "home" && activeTool === "clients") renderClients();
+}
+
+// Uses the browser's history, so the phone's Back button works
+function go(view) {
+  if (history.state?.view !== view) history.pushState({ view }, "");
+  showView(view);
+}
+
+window.addEventListener("popstate", event => showView(event.state?.view || "home"));
+
+document.querySelectorAll(".back-btn").forEach(button => {
+  button.addEventListener("click", () => {
+    if (history.state?.view && history.state.view !== "home") history.back();
+    else showView("home");
+  });
+});
+
+// Guests can look around; the login screen appears only when an action needs it
+function requireLogin(reason, returnTo = "home") {
+  if (currentUser) return true;
+  pendingLogin = { returnTo };
+  setAuthMode("login");
+  $("authDescription").textContent = reason;
+  go("auth");
+  return false;
+}
+
+function openLogin() {
+  requireLogin("Log in to continue to your workspace.");
+}
+
+$("menuBtn").addEventListener("click", () => $("menuOverlay").classList.remove("hidden"));
+$("menuClose").addEventListener("click", () => $("menuOverlay").classList.add("hidden"));
+$("menuOverlay").addEventListener("click", event => {
+  if (event.target === $("menuOverlay")) $("menuOverlay").classList.add("hidden");
+});
+$("menuLogin").addEventListener("click", openLogin);
+$("headerBtn").addEventListener("click", () => currentUser ? go("plans") : openLogin());
+
+document.querySelectorAll(".menu-list [data-view]").forEach(button => {
+  button.addEventListener("click", () => {
+    const view = button.dataset.view;
+    if (NEEDS_LOGIN.includes(view) && !requireLogin("Log in to open this page.", view)) return;
+    go(view);
+  });
+});
+
+// ---------- Account ----------
+const proBucket = name => {
+  const bucket = currentProfile?.pro?.[name];
+  return bucket && new Date(bucket.until) > new Date() ? bucket : null;
+};
+const hasClientPro = () =>
+  Boolean(currentProfile?.is_pro || proBucket("clients") || proBucket("all"));
+const PLAN_NAMES = {
+  all: "All-tools Pro", social: "Social Media Pro", bio: "Bio Optimizer Pro",
+  proposal: "Proposal Writer Pro", clients: "Client Tracker Pro"
+};
+
+function updateAccountDisplay() {
+  const signedIn = Boolean(currentUser);
+  $("logoutBtn").classList.toggle("hidden", !signedIn);
+  $("menuLogin").classList.toggle("hidden", signedIn);
+  $("followUpPro").classList.toggle("hidden", hasClientPro());
+  $("clientFollowUp").disabled = !hasClientPro();
+
+  if (!signedIn || !currentProfile) {
+    $("headerBtn").textContent = signedIn ? "Credits" : "Log in";
+    $("creditsNote").textContent = signedIn ? "" : "Create a free account to get 5 credits.";
+    $("balanceText").textContent = "Log in to see your balance.";
+    return;
+  }
+
+  const bought = currentProfile.credits_remaining ?? 0;
+  const tool = activeTool === "clients" ? "social" : activeTool;
+  const usable = bought + (proBucket(tool)?.credits || 0) + (proBucket("all")?.credits || 0);
+
+  $("headerBtn").textContent = currentProfile.is_pro ? "PRO" : `⚡ ${usable}`;
+  $("creditsNote").textContent = currentProfile.is_pro
+    ? "You have unlimited generation."
+    : `${usable} credits available for this tool.`;
+
+  const lines = [currentProfile.is_pro ? "Unlimited generation" : `${bought} credits (no expiry)`];
+  for (const [key, label] of Object.entries(PLAN_NAMES)) {
+    const bucket = proBucket(key);
+    if (!bucket) continue;
+    const until = new Date(bucket.until).toLocaleDateString();
+    lines.push(key === "clients"
+      ? `${label}: until ${until}`
+      : `${label}: ${bucket.credits} credits until ${until}`);
+  }
+  $("balanceText").textContent = lines.join("\n");
+}
+
+async function loadProfile() {
+  if (!supabaseClient || !currentUser) return;
+
+  const { data, error } = await supabaseClient
+    .from("profiles")
+    .select("*")
+    .eq("id", currentUser.id)
+    .single();
+
+  if (error) console.error("Profile error:", error);
+  else currentProfile = data;
+  updateAccountDisplay();
+}
+
+async function loadBusiness() {
+  if (!supabaseClient || !currentUser) return;
+  const { data, error } = await supabaseClient.from("business_profiles").select("*").limit(1);
+  if (error) console.error("Business profile error:", error);
+  else currentBusiness = data[0] || null;
+}
+
+const BUSINESS_FIELDS = {
+  name: "bizName", about: "bizAbout", services: "bizServices",
+  prices: "bizPrices", contact: "bizContact"
+};
+
+function fillBusinessForm() {
+  showMessage($("bizMessage"), "");
+  for (const [column, id] of Object.entries(BUSINESS_FIELDS)) {
+    $(id).value = currentBusiness?.[column] || "";
+  }
+}
+
+$("businessForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!requireLogin("Log in to save your profile.", "business")) return;
+
+  const row = { user_id: currentUser.id };
+  for (const [column, id] of Object.entries(BUSINESS_FIELDS)) row[column] = $(id).value.trim();
+
+  const { error } = await supabaseClient.from("business_profiles").upsert(row);
+  if (error) {
+    console.error("Business save error:", error);
+    showMessage($("bizMessage"), "Could not save your profile. Try again.");
+    return;
+  }
+  currentBusiness = row;
+  showMessage($("bizMessage"), "Profile saved.", "success");
+});
+
+function clearUserData() {
+  currentUser = null;
+  currentProfile = null;
+  currentBusiness = null;
+  lastResult = null;
+  clientCache = [];
+  historyCache = [];
+  stopEditing();
+  $("clientList").innerHTML = "";
+  $("clientCount").textContent = "0 clients";
+  $("clientSearch").value = "";
+  $("historyList").innerHTML = "";
+  $("resultText").textContent = "";
+  $("resultSources").innerHTML = "";
+  $("resultArea").classList.add("hidden");
+  $("userPrompt").value = "";
+  $("characterCount").textContent = "0";
+  $("buyMessage").textContent = "";
+  $("deleteConfirm").value = "";
+  $("changePassword").value = "";
+  fillBusinessForm();
+  saveDraft();
+  updateAccountDisplay();
+}
+
+async function signedIn(user) {
+  currentUser = user;
+  updateAccountDisplay();
+  await Promise.all([loadProfile(), loadBusiness()]);
+}
+
+// ---------- Payments (Flutterwave) ----------
 let returnedFromPayment =
   new URLSearchParams(window.location.search).has("tx_ref");
 
@@ -165,6 +365,7 @@ async function callPayments(body) {
 }
 
 async function checkPayment() {
+  if (!requireLogin("Log in to check your payment.", "plans")) return;
   showMessage($("buyMessage"), "Checking your payment...", "success");
 
   try {
@@ -173,7 +374,7 @@ async function checkPayment() {
     showMessage(
       $("buyMessage"),
       added
-        ? "Payment confirmed. Your credits have been added."
+        ? "Payment confirmed. Your purchase has been added."
         : "No completed payment found yet. If you were charged, check again in a few minutes.",
       added ? "success" : "error"
     );
@@ -182,13 +383,14 @@ async function checkPayment() {
   }
 }
 
-$("buyBtn").addEventListener("click", () => $("buyPanel").classList.toggle("hidden"));
 $("checkPaymentBtn").addEventListener("click", checkPayment);
 
 document.querySelectorAll(".buy-option").forEach(button => {
   button.addEventListener("click", async () => {
+    if (!requireLogin("Log in or create an account to buy.", "plans")) return;
     button.disabled = true;
     showMessage($("buyMessage"), "Opening the payment page...", "success");
+    $("buyMessage").scrollIntoView({ block: "center" });
 
     try {
       const { link } = await callPayments({
@@ -204,12 +406,21 @@ document.querySelectorAll(".buy-option").forEach(button => {
   });
 });
 
+function handlePaymentReturn() {
+  if (!returnedFromPayment || !currentUser) return;
+  returnedFromPayment = false;
+  window.history.replaceState({ view: "plans" }, "", window.location.pathname);
+  showView("plans");
+  checkPayment();
+}
+
 // Password reset
 let recovering = window.location.hash.includes("type=recovery");
 
 function showNewPasswordForm() {
   recovering = true;
-  showAuthentication();
+  showView("auth");
+  document.querySelector("#authView .back-btn").classList.add("hidden");
   authForm.classList.add("hidden");
   $("forgotBtn").classList.add("hidden");
   document.querySelector(".auth-tabs").classList.add("hidden");
@@ -260,73 +471,7 @@ $("newPasswordForm").addEventListener("submit", async event => {
   window.location.replace(window.location.pathname);
 });
 
-function clearUserData() {
-  $("clientList").innerHTML = "";
-  $("clientCount").textContent = "0 clients";
-  $("historyList").innerHTML = "";
-  $("resultText").textContent = "";
-  $("resultSources").innerHTML = "";
-  $("resultArea").classList.add("hidden");
-  $("userPrompt").value = "";
-  $("clientForm").reset();
-  $("buyPanel").classList.add("hidden");
-  $("buyMessage").textContent = "";
-}
-
-function showWorkspace() {
-  authView.classList.add("hidden");
-  workspaceView.classList.remove("hidden");
-  $("logoutBtn").classList.remove("hidden");
-  $("menuBtn").classList.remove("hidden");
-  loadHistory();
-  if (returnedFromPayment) {
-    returnedFromPayment = false;
-    window.history.replaceState({}, "", window.location.pathname);
-    checkPayment();
-  }
-}
-
-function showAuthentication() {
-  workspaceView.classList.add("hidden");
-  authView.classList.remove("hidden");
-  $("logoutBtn").classList.add("hidden");
-  $("menuBtn").classList.add("hidden");
-  $("menuOverlay").classList.add("hidden");
-  clearUserData();
-}
-
-async function loadProfile() {
-  if (!supabaseClient || !currentUser) return;
-
-  const { data, error } = await supabaseClient
-    .from("profiles")
-    .select("*")
-    .eq("id", currentUser.id)
-    .single();
-
-  if (error) {
-    console.error("Profile error:", error);
-    showMessage(authMessage, "Your profile could not be loaded.");
-    return;
-  }
-
-  currentProfile = data;
-  updateAccountDisplay();
-}
-
-function updateAccountDisplay() {
-  if (!currentProfile) return;
-
-  $("creditsValue").textContent = currentProfile.credits_remaining ?? 0;
-  const proActive = new Date(currentProfile.pro_until || 0) > new Date();
-  $("planBadge").textContent =
-    currentProfile.is_pro || proActive ? "PRO PLAN" : "FREE PLAN";
-
-  $("creditsNote").textContent = currentProfile.is_pro
-    ? "You have unlimited generation."
-    : `${currentProfile.credits_remaining ?? 0} credits remaining.`;
-}
-
+// ---------- Tools ----------
 function fillContentOptions(options) {
   const select = $("contentType");
   select.innerHTML = "";
@@ -373,6 +518,7 @@ function selectTool(tool) {
   $("clientPanel").classList.toggle("hidden", !isClients);
 
   if (isClients) {
+    updateAccountDisplay();
     renderClients();
     return;
   }
@@ -398,6 +544,9 @@ function selectTool(tool) {
   $("customTitle").value = "";
   $("resultArea").classList.add("hidden");
   showMessage($("generatorMessage"), "");
+  setDefaultLength();
+  updateAccountDisplay();
+  saveDraft();
 }
 
 document.querySelectorAll(".tool-tab").forEach(button => {
@@ -407,18 +556,67 @@ document.querySelectorAll(".tool-tab").forEach(button => {
   });
 });
 
-// Menu (History)
-$("menuBtn").addEventListener("click", () => {
-  $("menuOverlay").classList.remove("hidden");
-  loadHistory();
+// Answer length and cost
+const pref = () => {
+  try { return localStorage.getItem("auc_length") || "auto"; } catch { return "auto"; }
+};
+const answerLength = () => document.querySelector('[name="answerLength"]:checked').value;
+
+function setLength(value) {
+  document.querySelector(`[name="answerLength"][value="${value}"]`).checked = true;
+  updateCost();
+}
+
+function setDefaultLength() {
+  const choice = pref();
+  setLength(choice === "auto" ? (activeTool === "proposal" ? "long" : "short") : choice);
+}
+
+const costOf = (length, research) => 1 + (length === "long" ? 1 : 0) + (research ? 1 : 0);
+const creditWord = cost => `${cost} credit${cost === 1 ? "" : "s"}`;
+
+function updateCost() {
+  $("generateBtn").textContent =
+    "Generate with AI · " + creditWord(costOf(answerLength(), $("researchToggle").checked));
+}
+
+document.querySelectorAll('[name="answerLength"]').forEach(radio => {
+  radio.addEventListener("change", updateCost);
 });
-$("menuClose").addEventListener("click", () => $("menuOverlay").classList.add("hidden"));
-$("menuOverlay").addEventListener("click", event => {
-  if (event.target === $("menuOverlay")) $("menuOverlay").classList.add("hidden");
+$("researchToggle").addEventListener("change", updateCost);
+$("defaultLength").value = pref();
+$("defaultLength").addEventListener("change", () => {
+  try { localStorage.setItem("auc_length", $("defaultLength").value); } catch {}
+  setDefaultLength();
+  showMessage($("settingsMessage"), "Saved.", "success");
 });
+
+// What was typed survives leaving the page, for example to confirm an email
+function saveDraft() {
+  try {
+    const text = $("userPrompt").value;
+    if (text) localStorage.setItem("auc_draft", JSON.stringify({ tool: activeTool, text }));
+    else localStorage.removeItem("auc_draft");
+  } catch {}
+}
+
+function restoreDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem("auc_draft"));
+    if (!draft?.text || !toolConfigs[draft.tool]) return;
+    selectTool(draft.tool);
+    $("userPrompt").value = draft.text;
+    $("characterCount").textContent = draft.text.length;
+    saveDraft();
+  } catch {}
+}
 
 $("platformSelect").addEventListener("change", updatePlatformOptions);
 $("contentType").addEventListener("change", updateCustomTitleVisibility);
+$("userPrompt").addEventListener("input", () => {
+  $("characterCount").textContent = $("userPrompt").value.length;
+  saveDraft();
+});
 
 $("clientCategory").addEventListener("change", () => {
   const custom = $("clientCategory").value === "Custom title";
@@ -484,10 +682,16 @@ authForm.addEventListener("submit", async event => {
       return;
     }
 
-    currentUser = result.data.user;
-    await loadProfile();
-    showWorkspace();
-    selectTool("social");
+    $("password").value = "";
+    await signedIn(result.data.user);
+    const returnTo = pendingLogin?.returnTo || "home";
+    pendingLogin = null;
+    history.replaceState({ view: returnTo }, "");
+    showView(returnTo);
+    if (returnTo === "home" && $("userPrompt").value) {
+      showMessage($("generatorMessage"), "You're in. Tap Generate to continue.", "success");
+    }
+    handlePaymentReturn();
 
   } catch (error) {
     console.error("Authentication error:", error);
@@ -500,35 +704,164 @@ authForm.addEventListener("submit", async event => {
   }
 });
 
-// Logout
 $("logoutBtn").addEventListener("click", async () => {
   if (!supabaseClient) return;
 
   const { error } = await supabaseClient.auth.signOut();
-
   if (error) {
     console.error(error);
     return;
   }
 
-  currentUser = null;
-  currentProfile = null;
-  showAuthentication();
+  clearUserData();
+  history.replaceState({ view: "home" }, "");
+  showView("home");
 });
 
-// Character counter
-$("userPrompt").addEventListener("input", () => {
-  $("characterCount").textContent = $("userPrompt").value.length;
-});
-
-// AI generation
-$("generatorForm").addEventListener("submit", async event => {
+// ---------- Settings ----------
+$("passwordForm").addEventListener("submit", async event => {
   event.preventDefault();
+  const { error } = await supabaseClient.auth.updateUser({ password: $("changePassword").value });
+  showMessage(
+    $("settingsMessage"),
+    error ? error.message : "Password changed.",
+    error ? "error" : "success"
+  );
+  if (!error) $("changePassword").value = "";
+});
 
-  if (!supabaseClient || !currentUser) {
-    showMessage($("generatorMessage"), "Please log in first.");
+$("deleteAccountBtn").addEventListener("click", async () => {
+  if ($("deleteConfirm").value.trim() !== "DELETE") {
+    showMessage($("settingsMessage"), "Type DELETE in capital letters first.");
     return;
   }
+  if (!confirm("Delete your account for good? This cannot be undone.")) return;
+
+  const button = $("deleteAccountBtn");
+  button.disabled = true;
+  try {
+    await callPayments({ action: "delete_account" });
+    await supabaseClient.auth.signOut({ scope: "local" });
+    clearUserData();
+    history.replaceState({ view: "home" }, "");
+    showView("home");
+    toast("Your account has been deleted.");
+  } catch (error) {
+    showMessage($("settingsMessage"), error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// ---------- AI generation ----------
+function buildPrompt(job) {
+  const lengthRule = job.tool === "proposal"
+    ? (job.length === "long"
+      ? "Write a complete, detailed proposal of about 600 to 900 words with these sections: Introduction, Understanding the Client's Needs, Proposed Solution, Scope and Deliverables, Timeline (broken into stages), Investment and Payment Terms, Client Responsibilities, Why Work With Me, Next Steps. Explain how each part benefits the client. Do not just list the user's details back."
+      : "Write a concise proposal of about 200 to 300 words: introduction, proposed solution, deliverables, timeline, price and next step.")
+    : (job.length === "long"
+      ? "Write a fuller, well-developed result of about 250 to 500 words, unless the format has a lower limit. Each X post must stay under 280 characters; write a thread if more room is needed."
+      : "Keep it short: under 120 words. An X post or reply must be under 280 characters.");
+
+  const business = currentBusiness || {};
+  const about = [
+    ["Name", business.name], ["About", business.about], ["Services", business.services],
+    ["Prices", business.prices], ["Contact", business.contact]
+  ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n");
+
+  const signature = job.tool === "proposal"
+    ? `\n- For anything not supplied, such as payment terms, suggest it and mark it (suggested). Sign it as ${business.name || "[Your name]"}, never as AUCTIFEX GLOBAL.`
+    : "";
+
+  return `
+You are AUCTIFEX GLOBAL, a professional AI growth assistant.
+
+TOOL: ${job.toolName}
+TASK: ${job.task}
+${job.platform ? `SOCIAL MEDIA PLATFORM: ${job.platform}` : ""}
+
+USER INSTRUCTIONS:
+${job.userText}
+${about ? `\nUSER'S BUSINESS PROFILE (true facts about the writer; use only what is relevant):\n${about}` : ""}
+
+INSTRUCTIONS:
+- Produce a polished, useful and professional result.
+- Adapt the tone, structure and format to the selected task.
+- For social media, adapt the writing style to the selected platform.
+- Give ONE result only. No alternative options, introduction, explanation or extra tips.
+- ${lengthRule}${signature}
+- Do not invent facts about the user, their experience or their business.
+- Do not name players, venues, scores, dates, prices or statistics unless they appear in the user's instructions, business profile or search results provided below.
+- Use plain text with clear headings. No Markdown symbols such as **, ### or ---.
+- Make the result ready for the user to review and edit.
+`;
+}
+
+function showResult(text, sources) {
+  $("resultText").textContent = text;
+  showSources(sources);
+  $("resultArea").classList.remove("hidden");
+  const job = lastResult.job;
+  document.querySelectorAll(".refine-btn").forEach(button => {
+    const length = button.dataset.refine === "shorter" ? "short" : job.length;
+    button.textContent = `${button.dataset.label} · ${costOf(length, false)}`;
+  });
+}
+
+document.querySelectorAll(".refine-btn").forEach(button => {
+  button.dataset.label = button.textContent;
+});
+
+let generating = false;
+
+// prompt is what the AI reads; job describes the request, for refining later
+async function runGeneration(job, prompt, research) {
+  if (generating) return;
+  generating = true;
+  const buttons = [$("generateBtn"), ...document.querySelectorAll(".refine-btn")];
+  buttons.forEach(button => button.disabled = true);
+  $("generateBtn").textContent = "Generating...";
+  showMessage($("generatorMessage"), "Creating your content...", "success");
+  const user = currentUser.id;
+
+  try {
+    const { data, error } = await supabaseClient.functions.invoke("Generate-", {
+      body: {
+        prompt: prompt.slice(0, 12000),
+        tool: job.tool,
+        length: job.length,
+        research,
+        query: job.userText.slice(0, 400)
+      }
+    });
+
+    if (error) {
+      // Show the function's own message instead of the generic "non-2xx" one
+      const details = await error.context?.json?.().catch(() => null);
+      throw new Error(details?.error || error.message);
+    }
+    if (!data || !data.success) throw new Error(data?.error || "Generation failed.");
+    if (currentUser?.id !== user) return; // logged out meanwhile
+
+    const title = `${job.toolName}: ${job.task}`;
+    lastResult = { title, job, sources: data.sources || [] };
+    showResult(data.output || "", lastResult.sources);
+    showMessage($("generatorMessage"), "Your result is ready.", "success");
+    $("resultArea").scrollIntoView({ behavior: "smooth" });
+    saveResult(title, data.output || "", lastResult.sources);
+    await loadProfile();
+  } catch (error) {
+    console.error("Generation error:", error);
+    showMessage($("generatorMessage"), error.message || "Something went wrong.");
+  } finally {
+    generating = false;
+    buttons.forEach(button => button.disabled = false);
+    updateCost();
+  }
+}
+
+$("generatorForm").addEventListener("submit", event => {
+  event.preventDefault();
 
   const userText = $("userPrompt").value.trim();
   const selectedType = $("contentType").value;
@@ -545,93 +878,48 @@ $("generatorForm").addEventListener("submit", async event => {
     return;
   }
 
-  let toolName = toolConfigs[activeTool].title;
-  let platform = "";
+  if (!requireLogin("Log in or create a free account to generate.")) return;
 
-  if (activeTool === "social") {
-    platform = $("platformSelect").value;
-    toolName = `${platform} Social Media Studio`;
-  }
+  const platform = activeTool === "social" ? $("platformSelect").value : "";
+  const job = {
+    tool: activeTool,
+    toolName: platform ? `${platform} Social Media Studio` : toolConfigs[activeTool].title,
+    platform,
+    task: selectedType === "Custom title" ? customTitle : selectedType,
+    userText,
+    length: answerLength()
+  };
+  runGeneration(job, buildPrompt(job), $("researchToggle").checked);
+});
 
-  const finalTask = selectedType === "Custom title"
-    ? customTitle
-    : selectedType;
+const REFINEMENTS = {
+  shorter: "Make it clearly shorter, about half the length, keeping the key points.",
+  formal: "Make the tone more formal and professional.",
+  rewrite: "Rewrite it with fresh wording and a different opening, keeping the same facts."
+};
 
-  const lengthRule = activeTool === "proposal"
-    ? `Write a complete, detailed proposal of about 600 to 900 words with these sections: Introduction, Understanding the Client's Needs, Proposed Solution, Scope and Deliverables, Timeline (broken into stages), Investment and Payment Terms, Client Responsibilities, Why Work With Me, Next Steps. Explain how each part benefits the client. Do not just list the user's details back. For anything not supplied, such as payment terms, suggest it and mark it (suggested). Sign it as [Your name], never as AUCTIFEX GLOBAL.`
-    : "Keep it short unless the task needs length or the user asks for it. An X post or reply must be under 280 characters.";
+document.querySelectorAll(".refine-btn").forEach(button => {
+  button.addEventListener("click", () => {
+    if (!lastResult || !requireLogin("Log in to refine this result.")) return;
+    const change = button.dataset.refine;
+    const job = {
+      ...lastResult.job,
+      length: change === "shorter" ? "short" : lastResult.job.length
+    };
+    const prompt = `
+You are AUCTIFEX GLOBAL, a professional writing editor.
 
-  const prompt = `
-You are AUCTIFEX GLOBAL, a professional AI growth assistant.
+TASK THE TEXT WAS WRITTEN FOR: ${job.toolName}, ${job.task}
 
-TOOL: ${toolName}
-TASK: ${finalTask}
-${platform ? `SOCIAL MEDIA PLATFORM: ${platform}` : ""}
+CHANGE REQUESTED: ${REFINEMENTS[change]}
 
-USER INSTRUCTIONS:
-${userText}
+Return only the revised text, in plain text with no Markdown symbols. Do not add new facts.
 
-INSTRUCTIONS:
-- Produce a polished, useful and professional result.
-- Adapt the tone, structure and format to the selected task.
-- For social media, adapt the writing style to the selected platform.
-- Give ONE result only. No alternative options, introduction, explanation or extra tips.
-- ${lengthRule}
-- Do not invent facts about the user, their experience or their business.
-- Do not name players, venues, scores, dates, prices or statistics unless they appear in the user's instructions or in search results provided below.
-- Use plain text with clear headings. No Markdown symbols such as **, ### or ---.
-- Make the result ready for the user to review and edit.
+TEXT:
+${$("resultText").textContent.slice(0, 9000)}
 `;
-
-  const button = $("generateBtn");
-  button.disabled = true;
-  button.textContent = "Generating...";
-  $("resultArea").classList.add("hidden");
-  showMessage($("generatorMessage"), "Creating your content...", "success");
-
-  try {
-    const { data, error } = await supabaseClient.functions.invoke(
-      "Generate-",
-      {
-        body: {
-          prompt,
-          research: $("researchToggle").checked,
-          query: userText.slice(0, 400)
-        }
-      }
-    );
-
-    if (error) {
-      // Show the function's own message instead of the generic "non-2xx" one
-      const details = await error.context?.json?.().catch(() => null);
-      throw new Error(details?.error || error.message);
-    }
-
-    if (!data || !data.success) {
-      throw new Error(data?.error || "Generation failed.");
-    }
-
-    $("resultText").textContent = data.output || "";
-    showSources(data.sources || []);
-    $("resultArea").classList.remove("hidden");
-
-    if (data.credits_remaining !== undefined && currentProfile) {
-      currentProfile.credits_remaining = data.credits_remaining;
-      updateAccountDisplay();
-    } else {
-      await loadProfile();
-    }
-
-    showMessage($("generatorMessage"), "Your result is ready.", "success");
-    saveResult(`${toolName}: ${finalTask}`, data.output || "", data.sources || []);
-
-  } catch (error) {
-    console.error("Generation error:", error);
-    showMessage($("generatorMessage"), error.message || "Something went wrong.");
-  } finally {
-    button.disabled = false;
-    button.textContent = "Generate with AI";
-  }
+    runGeneration(job, prompt, false);
+  });
 });
 
 function showSources(sources) {
@@ -651,7 +939,7 @@ function showSources(sources) {
   });
 }
 
-// Saved results (private to each account)
+// ---------- Saved results (private to each account) ----------
 async function saveResult(title, content, sources) {
   const { error } = await supabaseClient.from("saved_results").insert({
     title: title.slice(0, 200),
@@ -662,10 +950,26 @@ async function saveResult(title, content, sources) {
   if (error) {
     console.error("Save error:", error);
     showMessage($("generatorMessage"), "Result ready, but it could not be saved. Copy it now.");
-    return;
   }
+}
 
-  loadHistory();
+// Rebuilds enough of the request to refine an old result
+function jobFromTitle(title) {
+  const [toolName, ...task] = title.split(": ");
+  const tool = /Proposal/.test(toolName) ? "proposal" : /Bio/.test(toolName) ? "bio" : "social";
+  return {
+    tool, toolName, task: task.join(": "), platform: "", userText: title,
+    length: tool === "proposal" ? "long" : "short"
+  };
+}
+
+function openSaved(item) {
+  const job = jobFromTitle(item.title);
+  selectTool(job.tool);
+  lastResult = { title: item.title, job, sources: item.sources || [] };
+  go("home");
+  showResult(item.content, lastResult.sources);
+  $("resultArea").scrollIntoView();
 }
 
 async function loadHistory() {
@@ -679,6 +983,7 @@ async function loadHistory() {
 
   const list = $("historyList");
   list.innerHTML = "";
+  historyCache = data || [];
 
   if (error || !data.length) {
     list.textContent = error ? "History is unavailable." : "No history yet.";
@@ -691,15 +996,7 @@ async function loadHistory() {
     open.className = "secondary-btn";
     open.textContent =
       `${new Date(item.created_at).toLocaleDateString()} · ${item.title}`;
-    open.addEventListener("click", () => {
-      $("menuOverlay").classList.add("hidden");
-      // The result box lives in the writing tools, not Client Tracker
-      if (activeTool === "clients") selectTool("social");
-      $("resultText").textContent = item.content;
-      showSources(item.sources || []);
-      $("resultArea").classList.remove("hidden");
-      $("resultArea").scrollIntoView({ behavior: "smooth" });
-    });
+    open.addEventListener("click", () => openSaved(item));
 
     const remove = document.createElement("button");
     remove.type = "button";
@@ -718,7 +1015,48 @@ async function loadHistory() {
   });
 }
 
-// Copy result
+// ---------- Copy, share and export ----------
+let toastTimer;
+function toast(message) {
+  if (!message) return;
+  $("toast").textContent = message;
+  $("toast").classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.add("hidden"), 4000);
+}
+
+let sheetJob = null;
+
+// Asks "save or share?", then builds the file
+function offerFile(title, extension, build) {
+  sheetJob = { title, extension, build };
+  $("sheetTitle").textContent = fileName(title, extension);
+  $("sheet").classList.remove("hidden");
+}
+
+async function finishFile(share) {
+  const job = sheetJob;
+  $("sheet").classList.add("hidden");
+  if (!job) return;
+  try {
+    if (inOldApp()) throw new Error("Install the latest AUCTIFEX app to save or share files.");
+    toast("Preparing your file...");
+    const blob = await job.build();
+    $("toast").classList.add("hidden");
+    toast(await deliver(fileName(job.title, job.extension), job.extension, blob, share));
+  } catch (error) {
+    console.error("File error:", error);
+    toast(error.message || "Could not make the file.");
+  }
+}
+
+$("sheetSave").addEventListener("click", () => finishFile(false));
+$("sheetShare").addEventListener("click", () => finishFile(true));
+$("sheetCancel").addEventListener("click", () => $("sheet").classList.add("hidden"));
+$("sheet").addEventListener("click", event => {
+  if (event.target === $("sheet")) $("sheet").classList.add("hidden");
+});
+
 $("copyBtn").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText($("resultText").textContent);
@@ -727,6 +1065,40 @@ $("copyBtn").addEventListener("click", async () => {
   } catch (error) {
     showMessage($("generatorMessage"), "Copy unavailable. Select the text manually.");
   }
+});
+
+$("shareTextBtn").addEventListener("click", async () => {
+  try {
+    toast(await shareText($("resultText").textContent));
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+$("pdfBtn").addEventListener("click", () => {
+  const text = $("resultText").textContent;
+  offerFile(lastResult?.title || "AUCTIFEX result", "pdf", () => makePdf(text));
+});
+
+$("wordBtn").addEventListener("click", () => {
+  const text = $("resultText").textContent;
+  offerFile(lastResult?.title || "AUCTIFEX result", "docx", () => makeWord(text));
+});
+
+$("historyExport").addEventListener("click", () => {
+  if (!historyCache.length) return toast("There is no history to export yet.");
+  const rows = [["Date", "Title", "Result"], ...historyCache.map(item =>
+    [new Date(item.created_at).toLocaleDateString(), item.title, item.content])];
+  offerFile("AUCTIFEX history", "xlsx", () => makeExcel("History", rows));
+});
+
+$("clientExport").addEventListener("click", () => {
+  if (!requireLogin("Log in to export your clients.")) return;
+  if (!clientCache.length) return toast("There are no clients to export yet.");
+  const rows = [["Name", "Project", "Category", "Status", "Follow-up", "Notes", "Added"],
+    ...clientCache.map(c => [c.name, c.service, c.category || "", c.status,
+      c.follow_up || "", c.notes || "", new Date(c.created_at).toLocaleDateString()])];
+  offerFile("AUCTIFEX clients", "xlsx", () => makeExcel("Clients", rows));
 });
 
 // Client Tracker: saved to the signed-in account
@@ -750,10 +1122,24 @@ async function importOldClients() {
   );
 
   if (!error) localStorage.removeItem(OLD_CLIENT_KEY);
+  else toast(clientError(error));
+}
+
+function clientError(error) {
+  if (error.message?.includes("CLIENT_LIMIT")) {
+    return "The free plan holds 5 clients. Get Client Tracker Pro in Plans & credits.";
+  }
+  if (error.message?.includes("FOLLOW_UP_PRO")) {
+    return "Follow-up dates need Client Tracker Pro.";
+  }
+  return "Could not save the client. Try again.";
 }
 
 async function renderClients() {
-  if (!supabaseClient || !currentUser) return;
+  if (!supabaseClient || !currentUser) {
+    $("clientList").innerHTML = '<div class="empty-clients">Log in to save and see your clients.</div>';
+    return;
+  }
 
   await importOldClients();
 
@@ -761,64 +1147,129 @@ async function renderClients() {
     .from("clients")
     .select("*")
     .order("created_at", { ascending: false });
-  const list = $("clientList");
 
   showMessage($("clientMessage"), error ? "Your clients could not be loaded." : "");
   if (error) return;
 
-  $("clientCount").textContent =
-    `${clients.length} ${clients.length === 1 ? "client" : "clients"}`;
+  clientCache = clients;
+  drawClients();
+}
+
+function drawClients() {
+  const list = $("clientList");
+  const total = clientCache.length;
+  $("clientCount").textContent = hasClientPro()
+    ? `${total} ${total === 1 ? "client" : "clients"}`
+    : `${total} of 5 free clients`;
+
+  const search = $("clientSearch").value.trim().toLowerCase();
+  const shown = clientCache.filter(c =>
+    [c.name, c.service, c.category, c.status, c.notes].join(" ").toLowerCase().includes(search));
 
   list.innerHTML = "";
 
-  if (clients.length === 0) {
+  if (!shown.length) {
     const empty = document.createElement("div");
     empty.className = "empty-clients";
-    empty.textContent = "No clients added yet. Add your first client above.";
+    empty.textContent = total
+      ? "No client matches your search."
+      : "No clients added yet. Add your first client above.";
     list.appendChild(empty);
     return;
   }
 
-  clients.forEach(client => {
+  const now = new Date();
+  const today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+  shown.forEach(client => {
     const card = document.createElement("article");
     card.className = "client-card";
 
-    const heading = document.createElement("h4");
-    heading.textContent = client.name;
+    const add = (tag, text, className) => {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      if (className) element.className = className;
+      card.appendChild(element);
+      return element;
+    };
 
-    const service = document.createElement("p");
-    service.textContent = "Project: " + client.service;
+    add("h4", client.name);
+    add("p", "Project: " + client.service);
+    add("p", "Category: " + (client.category || "General"));
+    add("span", client.status, "client-status");
+    add("p", client.notes ? "Next step: " + client.notes : "No next step added.");
+    if (client.follow_up) {
+      const due = client.follow_up <= today && client.status !== "Completed";
+      add("p", `${due ? "Follow up now" : "Follow up"}: ${client.follow_up}`, due ? "due" : "");
+    }
 
-    const category = document.createElement("p");
-    category.textContent = "Category: " + (client.category || "General");
+    const actions = add("div", "", "chip-row");
+    const action = (label, className, run) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.textContent = label;
+      button.addEventListener("click", run);
+      actions.appendChild(button);
+    };
 
-    const status = document.createElement("span");
-    status.className = "client-status";
-    status.textContent = client.status;
-
-    const notes = document.createElement("p");
-    notes.textContent = client.notes
-      ? "Next step: " + client.notes
-      : "No next step added.";
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "delete-client";
-    remove.textContent = "Remove client";
-    remove.addEventListener("click", async () => {
+    action("Write proposal", "secondary-btn", () => writeProposal(client));
+    action("Edit", "secondary-btn", () => startEditing(client));
+    action("Remove", "delete-client", async () => {
       if (!confirm(`Remove ${client.name}?`)) return;
       const { error } = await supabaseClient.from("clients").delete().eq("id", client.id);
       if (error) {
         showMessage($("clientMessage"), "Could not remove the client.");
         return;
       }
+      if (editingClient === client.id) stopEditing();
       renderClients();
     });
 
-    card.append(heading, service, category, status, notes, remove);
     list.appendChild(card);
   });
 }
+
+$("clientSearch").addEventListener("input", drawClients);
+
+function writeProposal(client) {
+  selectTool("proposal");
+  $("userPrompt").value = [
+    `Client: ${client.name}`,
+    `Project: ${client.service}`,
+    client.notes ? `Notes: ${client.notes}` : ""
+  ].filter(Boolean).join("\n");
+  $("characterCount").textContent = $("userPrompt").value.length;
+  saveDraft();
+  window.scrollTo(0, 0);
+  showMessage($("generatorMessage"), "Add any details, then tap Generate.", "success");
+}
+
+function startEditing(client) {
+  editingClient = client.id;
+  $("clientName").value = client.name;
+  $("clientService").value = client.service;
+  const known = [...$("clientCategory").options].some(o => o.value === client.category);
+  $("clientCategory").value = known ? client.category : "Custom title";
+  $("clientCustomTitle").value = known ? "" : client.category || "";
+  $("clientCustomTitleWrap").classList.toggle("hidden", known);
+  $("clientStatus").value = client.status;
+  $("clientNotes").value = client.notes || "";
+  $("clientFollowUp").value = client.follow_up || "";
+  $("clientSubmit").textContent = "Save changes";
+  $("clientCancel").classList.remove("hidden");
+  $("clientForm").scrollIntoView({ behavior: "smooth" });
+}
+
+function stopEditing() {
+  editingClient = null;
+  $("clientForm").reset();
+  $("clientCustomTitleWrap").classList.add("hidden");
+  $("clientSubmit").textContent = "Add client";
+  $("clientCancel").classList.add("hidden");
+}
+
+$("clientCancel").addEventListener("click", stopEditing);
 
 $("clientForm").addEventListener("submit", async event => {
   event.preventDefault();
@@ -835,35 +1286,46 @@ $("clientForm").addEventListener("submit", async event => {
     return;
   }
 
-  const category = categoryChoice === "Custom title"
-    ? customCategory
-    : categoryChoice;
+  if (!requireLogin("Log in or create a free account to save clients.")) return;
 
-  const { error } = await supabaseClient.from("clients").insert({
+  const row = {
     name,
     service,
-    category,
+    category: categoryChoice === "Custom title" ? customCategory : categoryChoice,
     status: $("clientStatus").value,
     notes: $("clientNotes").value.trim()
-  });
+  };
+  // Without Pro, leave any date saved earlier as it is
+  if (hasClientPro()) row.follow_up = $("clientFollowUp").value || null;
+
+  $("clientSubmit").disabled = true;
+  const table = supabaseClient.from("clients");
+  const { error } = editingClient
+    ? await table.update(row).eq("id", editingClient)
+    : await table.insert(row);
+  $("clientSubmit").disabled = false;
 
   if (error) {
     console.error("Client save error:", error);
-    showMessage($("clientMessage"), "Could not save the client. Try again.");
+    showMessage($("clientMessage"), clientError(error));
     return;
   }
 
-  $("clientForm").reset();
-  $("clientCustomTitleWrap").classList.add("hidden");
+  stopEditing();
   renderClients();
 });
 
-// Initialize
+// ---------- Initialize ----------
 async function initializeApp() {
   setAuthMode("login");
   selectTool("social");
+  restoreDraft();
+  if (!recovering) history.replaceState({ view: "home" }, "");
 
-  if (!supabaseClient) return;
+  if (!supabaseClient) {
+    toast("No connection. Check your internet and refresh.");
+    return;
+  }
 
   try {
     const { data, error } = await supabaseClient.auth.getSession();
@@ -873,24 +1335,24 @@ async function initializeApp() {
     if (recovering) {
       showNewPasswordForm();
     } else if (data.session) {
-      currentUser = data.session.user;
-      await loadProfile();
-      showWorkspace();
-    } else {
-      showAuthentication();
+      await signedIn(data.session.user);
+      if (activeTool === "clients") renderClients();
+      handlePaymentReturn();
+    } else if (returnedFromPayment) {
+      requireLogin("Log in to see your purchase.", "plans");
     }
 
-    supabaseClient.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT" || !session) {
-        currentUser = null;
-        currentProfile = null;
-        showAuthentication();
+    supabaseClient.auth.onAuthStateChange(event => {
+      if (event === "SIGNED_OUT" && currentUser) {
+        clearUserData();
+        history.replaceState({ view: "home" }, "");
+        showView("home");
       }
     });
 
   } catch (error) {
     console.error("Session error:", error);
-    showAuthentication();
+    updateAccountDisplay();
   }
 }
 

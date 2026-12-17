@@ -12,3 +12,5 @@ Database tables for clients and saved results: run `supabase/migrations/20261216
 
 Payments: run `supabase/migrations/20261216_payments.sql`, then deploy `supabase/functions/payments/` with "Verify JWT" off.
 The payments function is deployed under the address `bright-worker`.
+
+Plans, credit costs and business profiles: run `supabase/migrations/20261216_upgrade.sql`, then redeploy both functions.

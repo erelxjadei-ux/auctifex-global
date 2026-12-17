@@ -92,30 +92,30 @@ Deno.serve(async (req) => {
       return respond({ error: "Invalid prompt." }, 400);
     }
 
-    // Create a unique request ID on the server
+    // The server decides the cost: 1, plus 1 for long, plus 1 for research
+    const tool = ["social", "bio", "proposal"].includes(body.tool)
+      ? body.tool
+      : "social";
+    const long = body.length === "long";
+    const cost = 1 + (long ? 1 : 0) + (body.research === true ? 1 : 0);
+
     requestId = crypto.randomUUID();
 
-    // Reserve credits
-    const { data: reservation, error: reserveError } = await admin.rpc(
-      "start_generation",
-      {
-        p_request_id: requestId,
-        p_user_id: userId,
-      },
-    );
+    const { data: spend, error: spendError } = await admin.rpc("spend_credits", {
+      p_request: requestId,
+      p_user: userId,
+      p_tool: tool,
+      p_cost: cost,
+    });
 
-    if (reserveError) {
+    if (spendError) {
+      console.error("Spend error:", spendError.message);
       throw new Error("Could not reserve generation credits.");
     }
 
-    const account = Array.isArray(reservation) ? reservation[0] : reservation;
-
-    if (!account?.allowed) {
+    if (!spend?.allowed) {
       return respond(
-        {
-          error: "You have no credits remaining.",
-          credits_remaining: account?.credits_remaining ?? 0,
-        },
+        { error: `Not enough credits. This needs ${cost}. See Plans & credits in the menu.` },
         402,
       );
     }
@@ -214,7 +214,7 @@ sentence instead of writing about a different one. Do not guess beyond these res
         contents: [{ role: "user", parts: [{ text: finalPrompt }] }],
         generationConfig: {
           temperature: 0.8,
-          maxOutputTokens: 4096,
+          maxOutputTokens: long ? 4096 : 2048,
           // Less thinking means faster replies
           thinkingConfig: { thinkingLevel: "low" },
         },
@@ -248,7 +248,7 @@ sentence instead of writing about a different one. Do not guess beyond these res
         body: {
           model,
           messages: [{ role: "user", content: finalPrompt }],
-          max_tokens: 3000,
+          max_tokens: long ? 3000 : 1500,
           ...extra,
         },
         read: (data) => data.choices?.[0]?.message?.content,
@@ -325,52 +325,25 @@ sentence instead of writing about a different one. Do not guess beyond these res
       );
     }
 
-    // Mark request as completed
-    const { data: completed, error: completeError } = await admin.rpc(
-      "complete_generation",
-      {
-        p_request_id: requestId,
-        p_user_id: userId,
-      },
-    );
-
-    if (completeError || completed !== true) {
-      throw new Error("Could not complete generation record.");
-    }
+    const { error: finishError } = await admin.rpc("finish_spend", {
+      p_request: requestId,
+    });
+    if (finishError) throw new Error("Could not complete generation record.");
 
     reserved = false;
 
-    return respond({
-      success: true,
-      output,
-      sources,
-      request_id: requestId,
-      is_pro: account.is_pro,
-      credits_remaining: account.credits_remaining,
-    });
+    return respond({ success: true, output, sources, cost });
   } catch (error) {
-    // Restore a reserved credit if generation failed
-    if (reserved && requestId && userId) {
+    // Give the credits back if generation failed
+    if (reserved && requestId) {
       try {
-        const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-        const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-
-        const admin = createClient(supabaseUrl, serviceKey);
-
-        const { error: refundError } = await admin.rpc(
-          "refund_failed_generation",
-          {
-            p_request_id: requestId,
-            p_user_id: userId,
-          },
-        );
-
+        const secrets = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")!);
+        const admin = createClient(Deno.env.get("SUPABASE_URL")!, secrets.default);
+        const { error: refundError } = await admin.rpc("refund_spend", {
+          p_request: requestId,
+        });
         if (refundError) {
-          console.error(
-            "Credit refund failed:",
-            requestId,
-            refundError.message,
-          );
+          console.error("Credit refund failed:", requestId, refundError.message);
         }
       } catch {
         console.error("Credit refund needs investigation:", requestId);
