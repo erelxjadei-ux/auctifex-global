@@ -130,7 +130,7 @@ function setAuthMode(mode) {
     : "Welcome back";
 
   $("authDescription").textContent = signup
-    ? "Create an account and receive 5 free credits."
+    ? "Create an account and receive 10 free credits."
     : "Log in to continue to your workspace.";
 
   authSubmit.textContent = signup ? "Create account" : "Log in";
@@ -294,7 +294,7 @@ function updateAccountDisplay() {
 
   if (!signedIn || !currentProfile) {
     $("headerBtn").textContent = signedIn ? "Credits" : "Log in";
-    $("creditsNote").textContent = signedIn ? "" : "Create a free account to get 5 credits.";
+    $("creditsNote").textContent = signedIn ? "" : "Create a free account to get 10 credits.";
     $("balanceText").textContent = "Log in to see your balance.";
     return;
   }
@@ -482,8 +482,11 @@ async function buy(button, order) {
   $("buyMessage").scrollIntoView({ block: "center" });
 
   try {
-    const { link } = await callPayments({ action: "checkout", ...order });
-    window.location.href = link;
+    const paid = currency;
+    const result = await callPayments({ action: "checkout", currency: paid, ...order });
+    // Never send someone to pay in a different currency from the one shown
+    if ((result.currency || "NGN") !== paid) throw new Error("Dollar payments are not ready yet.");
+    window.location.href = result.link;
   } catch (error) {
     showMessage($("buyMessage"), error.message);
   } finally {
@@ -495,29 +498,81 @@ document.querySelectorAll(".buy-option").forEach(button => {
   button.addEventListener("click", () => buy(button, { product: button.dataset.product }));
 });
 
-// Custom amount. The server works out the real price; this only displays it.
-const customCredits = () => {
-  const credits = Number($("customCredits").value);
-  return Number.isInteger(credits) && credits >= 20 && credits <= 5000 ? credits : 0;
+// Prices shown here. The server has its own copy and decides what is charged.
+const PRICES = {
+  NGN: { sign: "₦", pack100: 4200, social: 5600, bio: 5600, proposal: 5600, clients: 5600, all: 16800, credit: 42, min: 20 },
+  USD: { sign: "$", pack100: 3, social: 4, bio: 4, proposal: 4, clients: 4, all: 12, credit: 0.03, min: 50 }
 };
 
-$("customCredits").addEventListener("input", () => {
+function savedCurrency() {
+  try {
+    const saved = localStorage.getItem("auc_currency");
+    if (PRICES[saved]) return saved;
+  } catch {}
+  return Intl.DateTimeFormat().resolvedOptions().timeZone === "Africa/Lagos" ? "NGN" : "USD";
+}
+
+let currency = savedCurrency();
+
+const money = amount => PRICES[currency].sign + amount.toLocaleString("en-US",
+  Number.isInteger(amount) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Custom amount
+const customCredits = () => {
+  const credits = Number($("customCredits").value);
+  return Number.isInteger(credits) && credits >= PRICES[currency].min && credits <= 5000
+    ? credits
+    : 0;
+};
+
+function drawCustomButton() {
   const credits = customCredits();
-  $("customBuy").textContent = credits
-    ? `Buy ${credits} credits · ₦${(credits * 42).toLocaleString("en-NG")}`
-    : "Buy";
+  const total = Math.round(credits * PRICES[currency].credit * 100) / 100;
+  $("customBuy").textContent = credits ? `Buy ${credits} credits · ${money(total)}` : "Buy";
+}
+
+function drawPrices() {
+  document.querySelector(`[name="currency"][value="${currency}"]`).checked = true;
+  document.querySelectorAll("[data-price]").forEach(element => {
+    element.textContent = money(PRICES[currency][element.dataset.price]);
+  });
+  $("creditRate").textContent = money(PRICES[currency].credit);
+  $("customMin").textContent = PRICES[currency].min;
+  $("customCredits").min = PRICES[currency].min;
+  drawCustomButton();
+}
+
+document.querySelectorAll('[name="currency"]').forEach(radio => {
+  radio.addEventListener("change", () => {
+    currency = radio.value;
+    try { localStorage.setItem("auc_currency", currency); } catch {}
+    drawPrices();
+  });
 });
+
+$("customCredits").addEventListener("input", drawCustomButton);
 
 $("customForm").addEventListener("submit", event => {
   event.preventDefault();
   const credits = customCredits();
   if (!credits) {
-    showMessage($("buyMessage"), "Enter a whole number from 20 to 5,000.");
+    showMessage($("buyMessage"), `Enter a whole number from ${PRICES[currency].min} to 5,000.`);
     $("buyMessage").scrollIntoView({ block: "center" });
     return;
   }
   buy($("customBuy"), { product: "custom", credits });
 });
+
+drawPrices();
+
+// ---------- Floating button (Android app only) ----------
+if (window.AndroidFiles?.toggleBubble) {
+  $("bubbleBtn").classList.remove("hidden");
+  $("bubbleBtn").addEventListener("click", () => {
+    $("menuOverlay").classList.add("hidden");
+    window.AndroidFiles.toggleBubble();
+  });
+}
 
 function handlePaymentReturn() {
   if (!returnedFromPayment || !currentUser) return;
@@ -917,7 +972,8 @@ function showResult(text, sources) {
   const job = lastResult.job;
   document.querySelectorAll(".refine-btn").forEach(button => {
     const length = button.dataset.refine === "shorter" ? "short" : job.length;
-    button.textContent = `${button.dataset.label} · ${costOf(length, false)}`;
+    const price = lastResult.free ? "free" : costOf(length, false);
+    button.textContent = `${button.dataset.label} · ${price}`;
   });
 }
 
@@ -928,7 +984,8 @@ document.querySelectorAll(".refine-btn").forEach(button => {
 let generating = false;
 
 // prompt is what the AI reads; job describes the request, for refining later
-async function runGeneration(job, prompt, research) {
+// rootId is the first result when this is a rewrite of it
+async function runGeneration(job, prompt, research, rootId = null) {
   if (generating) return;
   generating = true;
   const buttons = [$("generateBtn"), ...document.querySelectorAll(".refine-btn")];
@@ -944,7 +1001,8 @@ async function runGeneration(job, prompt, research) {
         tool: job.tool,
         length: job.length,
         research,
-        query: job.userText.slice(0, 400)
+        query: job.userText.slice(0, 400),
+        refineOf: rootId || undefined
       }
     });
 
@@ -957,7 +1015,11 @@ async function runGeneration(job, prompt, research) {
     if (currentUser?.id !== user) return; // logged out meanwhile
 
     const title = `${job.toolName}: ${job.task}`;
-    lastResult = { title, job, sources: data.sources || [] };
+    lastResult = {
+      title, job, sources: data.sources || [],
+      rootId: rootId || data.generationId || null,
+      free: !rootId && Boolean(data.generationId)
+    };
     showResult(data.output || "", lastResult.sources);
     showMessage($("generatorMessage"), "Your result is ready.", "success");
     $("resultArea").scrollIntoView({ behavior: "smooth" });
@@ -1031,7 +1093,7 @@ Return only the revised text, in plain text with no Markdown symbols. Do not add
 TEXT:
 ${$("resultText").textContent.slice(0, 9000)}
 `;
-    runGeneration(job, prompt, false);
+    runGeneration(job, prompt, false, lastResult.rootId);
   });
 });
 

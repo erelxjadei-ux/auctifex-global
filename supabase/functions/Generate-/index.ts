@@ -101,11 +101,18 @@ Deno.serve(async (req) => {
 
     requestId = crypto.randomUUID();
 
+    // A rewrite of an earlier result: the database decides whether it is free
+    const refineOf = body.research !== true && typeof body.refineOf === "string" &&
+        /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.refineOf)
+      ? body.refineOf
+      : null;
+
     const { data: spend, error: spendError } = await admin.rpc("spend_credits", {
       p_request: requestId,
       p_user: userId,
       p_tool: tool,
       p_cost: cost,
+      p_refine: refineOf,
     });
 
     if (spendError) {
@@ -332,7 +339,13 @@ sentence instead of writing about a different one. Do not guess beyond these res
 
     reserved = false;
 
-    return respond({ success: true, output, sources, cost });
+    return respond({
+      success: true,
+      output,
+      sources,
+      cost: spend.free ? 0 : cost,
+      generationId: requestId,
+    });
   } catch (error) {
     // Give the credits back if generation failed
     if (reserved && requestId) {

@@ -18,6 +18,9 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.provider.Settings;
 import android.widget.Toast;
 
 import java.io.OutputStream;
@@ -113,6 +116,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void toggleBubble() {
+            if (!onOurSite) return;
+            runOnUiThread(() -> switchBubble());
+        }
+
+        @JavascriptInterface
         public void shareText(String text) {
             if (!onOurSite) return;
             Intent send = new Intent(Intent.ACTION_SEND);
@@ -120,6 +129,28 @@ public class MainActivity extends Activity {
             send.putExtra(Intent.EXTRA_TEXT, text);
             startActivity(Intent.createChooser(send, "Share with"));
         }
+    }
+
+    private void switchBubble() {
+        Intent service = new Intent(this, BubbleService.class);
+        if (BubbleService.running) {
+            stopService(service);
+            tell("Floating button turned off.");
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            tell("Allow AUCTIFEX to display over other apps, then tap Floating button again.");
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+        else startService(service);
+        tell("Floating button is on. Tap it over any app.");
     }
 
     private void tell(String message) {

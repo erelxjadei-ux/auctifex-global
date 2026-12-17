@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -39,6 +39,7 @@
       <button type="button" data-view="plans">Plans &amp; credits</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
       <button type="button" data-view="support">Support</button>
+      <button type="button" id="bubbleBtn" class="hidden">Floating button</button>
       <a href="privacy.html">Privacy</a>
       <a href="terms.html">Terms &amp; refunds</a>
       <button type="button" id="logoutBtn" class="hidden">Log out</button>
@@ -270,43 +271,48 @@
     <p id="balanceText" class="balance"></p>
     <p class="welcome-description">A short answer uses 1 credit. A long answer adds 1, and web research adds 1.</p>
     <p id="buyMessage" class="message" aria-live="polite"></p>
-    <article class="client-card"><h4>Free · ₦0</h4><p>5 credits once and up to 5 clients.</p></article>
+    <fieldset class="length-picker">
+      <legend>Pay in</legend>
+      <label><input type="radio" name="currency" value="NGN" checked><span>Naira ₦</span></label>
+      <label><input type="radio" name="currency" value="USD"><span>Dollars $</span></label>
+    </fieldset>
+    <article class="client-card"><h4>Free</h4><p>10 credits once and up to 5 clients.</p></article>
     <article class="client-card">
-      <h4>100 credits · ₦4,200</h4>
+      <h4>100 credits · <span data-price="pack100">₦4,200</span></h4>
       <p>Use on any writing tool. They do not expire.</p>
       <button type="button" class="secondary-btn buy-option" data-product="pack100">Buy</button>
     </article>
     <article class="client-card">
       <h4>Choose your own amount</h4>
-      <p>₦42 per credit. They do not expire.</p>
+      <p><span id="creditRate">₦42</span> per credit. They do not expire.</p>
       <form id="customForm" novalidate>
-        <label for="customCredits">Number of credits (20 to 5,000)</label>
+        <label for="customCredits">Number of credits (<span id="customMin">20</span> to 5,000)</label>
         <input id="customCredits" type="number" inputmode="numeric" min="20" max="5000" step="1" placeholder="e.g. 50">
         <button type="submit" id="customBuy" class="secondary-btn">Buy</button>
       </form>
     </article>
     <article class="client-card">
-      <h4>Social Media Pro · ₦5,600</h4>
+      <h4>Social Media Pro · <span data-price="social">₦5,600</span></h4>
       <p>150 Social Media credits for 30 days.</p>
       <button type="button" class="secondary-btn buy-option" data-product="social">Buy</button>
     </article>
     <article class="client-card">
-      <h4>Bio Optimizer Pro · ₦5,600</h4>
+      <h4>Bio Optimizer Pro · <span data-price="bio">₦5,600</span></h4>
       <p>150 Bio Optimizer credits for 30 days.</p>
       <button type="button" class="secondary-btn buy-option" data-product="bio">Buy</button>
     </article>
     <article class="client-card">
-      <h4>Proposal Writer Pro · ₦5,600</h4>
+      <h4>Proposal Writer Pro · <span data-price="proposal">₦5,600</span></h4>
       <p>150 Proposal Writer credits for 30 days.</p>
       <button type="button" class="secondary-btn buy-option" data-product="proposal">Buy</button>
     </article>
     <article class="client-card">
-      <h4>Client Tracker Pro · ₦5,600</h4>
+      <h4>Client Tracker Pro · <span data-price="clients">₦5,600</span></h4>
       <p>Unlimited clients and follow-up dates for 30 days.</p>
       <button type="button" class="secondary-btn buy-option" data-product="clients">Buy</button>
     </article>
     <article class="client-card">
-      <h4>All-tools Pro · ₦16,800</h4>
+      <h4>All-tools Pro · <span data-price="all">₦16,800</span></h4>
       <p>500 credits for all writing tools, plus Client Tracker Pro, for 30 days.</p>
       <button type="button" class="secondary-btn buy-option" data-product="all">Buy</button>
     </article>
@@ -366,6 +372,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

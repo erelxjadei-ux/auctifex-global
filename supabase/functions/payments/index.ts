@@ -4,20 +4,21 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const APP_URL = "https://erelxjadei-ux.github.io/auctifex-global/";
 
-// Prices (naira) live on the server so nobody can change them from the browser.
+// Prices live on the server so nobody can change them from the browser.
 // "credits" for Pro plans is the 30-day allowance.
-const PRODUCTS: Record<string, { amount: number; credits: number }> = {
-  pack100: { amount: 4200, credits: 100 },
-  social: { amount: 5600, credits: 150 },
-  bio: { amount: 5600, credits: 150 },
-  proposal: { amount: 5600, credits: 150 },
-  clients: { amount: 5600, credits: 0 },
-  all: { amount: 16800, credits: 500 },
+type Currency = "NGN" | "USD";
+const PRODUCTS: Record<string, { credits: number } & Record<Currency, number>> = {
+  pack100: { credits: 100, NGN: 4200, USD: 3 },
+  social: { credits: 150, NGN: 5600, USD: 4 },
+  bio: { credits: 150, NGN: 5600, USD: 4 },
+  proposal: { credits: 150, NGN: 5600, USD: 4 },
+  clients: { credits: 0, NGN: 5600, USD: 4 },
+  all: { credits: 500, NGN: 16800, USD: 12 },
 };
 
 // "custom" lets the buyer choose how many credits; the price per credit is set here
-const CREDIT_PRICE = 42;
-const CUSTOM_MIN = 20;
+const CREDIT_PRICE: Record<Currency, number> = { NGN: 42, USD: 0.03 };
+const CUSTOM_MIN: Record<Currency, number> = { NGN: 20, USD: 50 };
 const CUSTOM_MAX = 5000;
 
 const cors = {
@@ -77,7 +78,7 @@ Deno.serve(async (req) => {
       const tx = result.body?.data;
       if (
         tx?.status !== "successful" || tx.tx_ref !== txRef ||
-        tx.currency !== "NGN" || Number(tx.amount) < Number(payment.amount)
+        tx.currency !== (payment.currency ?? "NGN") || Number(tx.amount) < Number(payment.amount)
       ) {
         return "pending";
       }
@@ -116,15 +117,18 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === "checkout") {
+      const currency: Currency = body.currency === "USD" ? "USD" : "NGN";
       let product = Object.hasOwn(PRODUCTS, body.product)
-        ? PRODUCTS[body.product]
+        ? { amount: PRODUCTS[body.product][currency], credits: PRODUCTS[body.product].credits }
         : null;
       if (body.product === "custom") {
         const credits = body.credits;
-        if (!Number.isInteger(credits) || credits < CUSTOM_MIN || credits > CUSTOM_MAX) {
-          return respond({ error: `Choose ${CUSTOM_MIN} to ${CUSTOM_MAX} credits.` }, 400);
+        const min = CUSTOM_MIN[currency];
+        if (!Number.isInteger(credits) || credits < min || credits > CUSTOM_MAX) {
+          return respond({ error: `Choose ${min} to ${CUSTOM_MAX} credits.` }, 400);
         }
-        product = { amount: credits * CREDIT_PRICE, credits };
+        const amount = Math.round(credits * CREDIT_PRICE[currency] * 100) / 100;
+        product = { amount, credits };
       }
       if (!product) return respond({ error: "Unknown item." }, 400);
 
@@ -135,6 +139,7 @@ Deno.serve(async (req) => {
         product: body.product,
         amount: product.amount,
         credits: product.credits,
+        currency,
       });
       if (error) throw new Error("Could not start the payment.");
 
@@ -143,7 +148,7 @@ Deno.serve(async (req) => {
         body: JSON.stringify({
           tx_ref: txRef,
           amount: product.amount,
-          currency: "NGN",
+          currency,
           redirect_url: APP_URL,
           customer: { email: user.email },
           customizations: { title: "AUCTIFEX" },
@@ -155,7 +160,7 @@ Deno.serve(async (req) => {
         console.error("Flutterwave checkout error:", result.status, result.body?.message);
         throw new Error("Could not open the payment page. Try again.");
       }
-      return respond({ link });
+      return respond({ link, currency });
     }
 
     if (body.action === "check") {
