@@ -405,6 +405,37 @@ async function signedIn(user) {
   await Promise.all([loadProfile(), loadBusiness()]);
 }
 
+// ---------- Keeping web and app in step ----------
+let refreshing = false;
+
+// Picks up changes made elsewhere, and payments that have not been confirmed yet
+async function refreshAccount() {
+  if (refreshing || !currentUser || document.visibilityState !== "visible") return;
+  refreshing = true;
+
+  try {
+    const recent = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const { data: pending } = await supabaseClient.from("payments")
+      .select("tx_ref").eq("status", "pending").gt("created_at", recent).limit(1);
+
+    if (pending?.length) {
+      const { added } = await callPayments({ action: "check" });
+      if (added) toast("Payment confirmed. Your purchase has been added.");
+    }
+
+    await loadProfile();
+    if (!$("balances").classList.contains("hidden")) drawBalances();
+  } catch (error) {
+    console.error("Refresh error:", error);
+  } finally {
+    refreshing = false;
+  }
+}
+
+setInterval(refreshAccount, 15000);
+document.addEventListener("visibilitychange", refreshAccount);
+window.addEventListener("focus", refreshAccount);
+
 // ---------- Payments (Flutterwave) ----------
 let returnedFromPayment =
   new URLSearchParams(window.location.search).has("tx_ref");
@@ -423,7 +454,12 @@ async function checkPayment() {
   showMessage($("buyMessage"), "Checking your payment...", "success");
 
   try {
-    const { added } = await callPayments({ action: "check" });
+    // Flutterwave can take a few seconds to confirm, so ask more than once
+    let added = 0;
+    for (let attempt = 0; attempt < 5 && !added; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 4000));
+      ({ added } = await callPayments({ action: "check" }));
+    }
     await loadProfile();
     showMessage(
       $("buyMessage"),
