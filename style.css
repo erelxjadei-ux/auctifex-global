@@ -778,3 +778,51 @@ input[type="date"] {
   font-size: 13px;
   text-align: center;
 }
+
+.sheet h3 {
+  margin: 0;
+}
+
+.balance-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.balance-row small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Keep the header inside narrow phones when the credit button names a plan */
+.brand {
+  min-width: 0;
+  gap: 8px;
+}
+
+@media (max-width: 380px) {
+  .brand img {
+    width: 34px;
+    height: 34px;
+  }
+
+  .brand h1 {
+    font-size: 15px;
+    letter-spacing: 2px;
+  }
+
+  .menu-btn {
+    margin-right: 4px;
+    padding: 0 4px;
+  }
+
+  .header-btn {
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+}

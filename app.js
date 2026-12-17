@@ -166,6 +166,7 @@ function showView(view) {
   VIEWS.forEach(name => viewElement(name).classList.toggle("hidden", name !== view));
   $("menuOverlay").classList.add("hidden");
   $("sheet").classList.add("hidden");
+  $("balances").classList.add("hidden");
   window.scrollTo(0, 0);
 
   if (view === "history") loadHistory();
@@ -213,7 +214,12 @@ $("menuOverlay").addEventListener("click", event => {
   if (event.target === $("menuOverlay")) $("menuOverlay").classList.add("hidden");
 });
 $("menuLogin").addEventListener("click", openLogin);
-$("headerBtn").addEventListener("click", () => currentUser ? go("plans") : openLogin());
+$("headerBtn").addEventListener("click", () => currentUser ? openBalances() : openLogin());
+$("balanceClose").addEventListener("click", () => $("balances").classList.add("hidden"));
+$("balanceBuy").addEventListener("click", () => go("plans"));
+$("balances").addEventListener("click", event => {
+  if (event.target === $("balances")) $("balances").classList.add("hidden");
+});
 
 document.querySelectorAll(".menu-list [data-view]").forEach(button => {
   button.addEventListener("click", () => {
@@ -235,6 +241,50 @@ const PLAN_NAMES = {
   proposal: "Proposal Writer Pro", clients: "Client Tracker Pro"
 };
 
+// The five credit balances. Client Tracker Pro has no credits.
+function creditBalances() {
+  return [
+    ["", "Bought and free credits", null],
+    ["Social", "Social Media Pro", "social"],
+    ["Bio", "Bio Optimizer Pro", "bio"],
+    ["Proposal", "Proposal Writer Pro", "proposal"],
+    ["All", "All-tools Pro", "all"]
+  ].map(([short, label, key]) => {
+    const bucket = key && proBucket(key);
+    return {
+      short, label, key,
+      credits: key ? bucket?.credits || 0 : currentProfile?.credits_remaining ?? 0,
+      until: bucket ? new Date(bucket.until).toLocaleDateString() : ""
+    };
+  });
+}
+
+function drawBalances() {
+  const list = $("balanceList");
+  list.innerHTML = "";
+
+  creditBalances().forEach(item => {
+    const row = document.createElement("div");
+    row.className = "balance-row";
+    const name = document.createElement("span");
+    name.textContent = item.label;
+    const note = document.createElement("small");
+    note.textContent = !item.key ? "No expiry" : item.until ? `Until ${item.until}` : "Not active";
+    name.appendChild(note);
+    const amount = document.createElement("strong");
+    amount.textContent = currentProfile?.is_pro ? "Unlimited" : item.credits;
+    row.append(name, amount);
+    list.appendChild(row);
+  });
+}
+
+async function openBalances() {
+  drawBalances();
+  $("balances").classList.remove("hidden");
+  await loadProfile();
+  drawBalances();
+}
+
 function updateAccountDisplay() {
   const signedIn = Boolean(currentUser);
   $("logoutBtn").classList.toggle("hidden", !signedIn);
@@ -253,7 +303,11 @@ function updateAccountDisplay() {
   const tool = activeTool === "clients" ? "social" : activeTool;
   const usable = bought + (proBucket(tool)?.credits || 0) + (proBucket("all")?.credits || 0);
 
-  $("headerBtn").textContent = currentProfile.is_pro ? "PRO" : `⚡ ${usable}`;
+  // The button shows whichever balance holds the most
+  const top = creditBalances().reduce((best, item) => item.credits > best.credits ? item : best);
+  $("headerBtn").textContent = currentProfile.is_pro
+    ? "PRO"
+    : `⚡ ${top.credits}${top.short ? " " + top.short : ""}`;
   $("creditsNote").textContent = currentProfile.is_pro
     ? "You have unlimited generation."
     : `${usable} credits available for this tool.`;

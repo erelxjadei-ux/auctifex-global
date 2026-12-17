@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -346,9 +346,17 @@
     <button type="button" id="sheetCancel" class="text-link">Cancel</button>
   </div>
 </div>
+<div id="balances" class="menu-overlay sheet-overlay hidden">
+  <div class="sheet">
+    <h3>Your credits</h3>
+    <div id="balanceList"></div>
+    <button type="button" id="balanceBuy" class="secondary-btn">Get more</button>
+    <button type="button" id="balanceClose" class="text-link">Close</button>
+  </div>
+</div>
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
