@@ -15,6 +15,11 @@ const PRODUCTS: Record<string, { amount: number; credits: number }> = {
   all: { amount: 16800, credits: 500 },
 };
 
+// "custom" lets the buyer choose how many credits; the price per credit is set here
+const CREDIT_PRICE = 42;
+const CUSTOM_MIN = 20;
+const CUSTOM_MAX = 5000;
+
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -111,10 +116,17 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === "checkout") {
-      const product = PRODUCTS[body.product];
-      if (!Object.hasOwn(PRODUCTS, body.product)) {
-        return respond({ error: "Unknown item." }, 400);
+      let product = Object.hasOwn(PRODUCTS, body.product)
+        ? PRODUCTS[body.product]
+        : null;
+      if (body.product === "custom") {
+        const credits = body.credits;
+        if (!Number.isInteger(credits) || credits < CUSTOM_MIN || credits > CUSTOM_MAX) {
+          return respond({ error: `Choose ${CUSTOM_MIN} to ${CUSTOM_MAX} credits.` }, 400);
+        }
+        product = { amount: credits * CREDIT_PRICE, credits };
       }
+      if (!product) return respond({ error: "Unknown item." }, 400);
 
       const txRef = `auc-${crypto.randomUUID()}`;
       const { error } = await admin.from("payments").insert({

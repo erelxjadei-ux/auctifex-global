@@ -439,25 +439,48 @@ async function checkPayment() {
 
 $("checkPaymentBtn").addEventListener("click", checkPayment);
 
-document.querySelectorAll(".buy-option").forEach(button => {
-  button.addEventListener("click", async () => {
-    if (!requireLogin("Log in or create an account to buy.", "plans")) return;
-    button.disabled = true;
-    showMessage($("buyMessage"), "Opening the payment page...", "success");
-    $("buyMessage").scrollIntoView({ block: "center" });
+async function buy(button, order) {
+  if (!requireLogin("Log in or create an account to buy.", "plans")) return;
+  button.disabled = true;
+  showMessage($("buyMessage"), "Opening the payment page...", "success");
+  $("buyMessage").scrollIntoView({ block: "center" });
 
-    try {
-      const { link } = await callPayments({
-        action: "checkout",
-        product: button.dataset.product
-      });
-      window.location.href = link;
-    } catch (error) {
-      showMessage($("buyMessage"), error.message);
-    } finally {
-      button.disabled = false;
-    }
-  });
+  try {
+    const { link } = await callPayments({ action: "checkout", ...order });
+    window.location.href = link;
+  } catch (error) {
+    showMessage($("buyMessage"), error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.querySelectorAll(".buy-option").forEach(button => {
+  button.addEventListener("click", () => buy(button, { product: button.dataset.product }));
+});
+
+// Custom amount. The server works out the real price; this only displays it.
+const customCredits = () => {
+  const credits = Number($("customCredits").value);
+  return Number.isInteger(credits) && credits >= 20 && credits <= 5000 ? credits : 0;
+};
+
+$("customCredits").addEventListener("input", () => {
+  const credits = customCredits();
+  $("customBuy").textContent = credits
+    ? `Buy ${credits} credits · ₦${(credits * 42).toLocaleString("en-NG")}`
+    : "Buy";
+});
+
+$("customForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const credits = customCredits();
+  if (!credits) {
+    showMessage($("buyMessage"), "Enter a whole number from 20 to 5,000.");
+    $("buyMessage").scrollIntoView({ block: "center" });
+    return;
+  }
+  buy($("customBuy"), { product: "custom", credits });
 });
 
 function handlePaymentReturn() {

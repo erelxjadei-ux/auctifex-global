@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -277,6 +277,15 @@
       <button type="button" class="secondary-btn buy-option" data-product="pack100">Buy</button>
     </article>
     <article class="client-card">
+      <h4>Choose your own amount</h4>
+      <p>₦42 per credit. They do not expire.</p>
+      <form id="customForm" novalidate>
+        <label for="customCredits">Number of credits (20 to 5,000)</label>
+        <input id="customCredits" type="number" inputmode="numeric" min="20" max="5000" step="1" placeholder="e.g. 50">
+        <button type="submit" id="customBuy" class="secondary-btn">Buy</button>
+      </form>
+    </article>
+    <article class="client-card">
       <h4>Social Media Pro · ₦5,600</h4>
       <p>150 Social Media credits for 30 days.</p>
       <button type="button" class="secondary-btn buy-option" data-product="social">Buy</button>
@@ -357,6 +366,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
