@@ -110,6 +110,9 @@ let lastResult = null; // what the result box is showing, for refine and export
 let editingClient = null;
 let clientCache = [];
 let historyCache = [];
+let resultRaw = ""; // the plain text of the result, whatever is drawn on screen
+let reminderCache = [];
+const APP_VERSION = "18 Dec 2026, build 9";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -156,8 +159,8 @@ try {
 }
 
 // ---------- Pages ----------
-const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support"];
-const NEEDS_LOGIN = ["history", "business", "settings"];
+const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders"];
+const NEEDS_LOGIN = ["history", "business", "settings", "reminders"];
 const viewElement = view => $(view === "home" ? "workspaceView" : view + "View");
 
 function showView(view) {
@@ -172,10 +175,9 @@ function showView(view) {
   if (view === "history") loadHistory();
   if (view === "business") fillBusinessForm();
   if (view === "plans") updateAccountDisplay();
-  if (view === "settings") {
-    $("accountEmail").textContent = currentUser.email || "";
-    showMessage($("settingsMessage"), "");
-  }
+  if (view === "settings") fillSettings();
+  if (view === "reminders") loadReminders();
+  if (view === "support") fillSupport();
   if (view === "home" && activeTool === "clients") renderClients();
 }
 
@@ -322,6 +324,7 @@ function updateAccountDisplay() {
       : `${label}: ${bucket.credits} credits until ${until}`);
   }
   $("balanceText").textContent = lines.join("\n");
+  $("settingsPlan").textContent = lines.join("\n");
 }
 
 async function loadProfile() {
@@ -387,6 +390,9 @@ function clearUserData() {
   $("clientSearch").value = "";
   $("historyList").innerHTML = "";
   $("resultText").textContent = "";
+  resultRaw = "";
+  reminderCache = [];
+  pushReminders();
   $("resultSources").innerHTML = "";
   $("resultArea").classList.add("hidden");
   $("userPrompt").value = "";
@@ -402,7 +408,7 @@ function clearUserData() {
 async function signedIn(user) {
   currentUser = user;
   updateAccountDisplay();
-  await Promise.all([loadProfile(), loadBusiness()]);
+  await Promise.all([loadProfile(), loadBusiness(), loadReminders()]);
 }
 
 // ---------- Keeping web and app in step ----------
@@ -928,7 +934,7 @@ function buildPrompt(job) {
       ? "Write a complete, detailed proposal of about 600 to 900 words with these sections: Introduction, Understanding the Client's Needs, Proposed Solution, Scope and Deliverables, Timeline (broken into stages), Investment and Payment Terms, Client Responsibilities, Why Work With Me, Next Steps. Explain how each part benefits the client. Do not just list the user's details back."
       : "Write a concise proposal of about 200 to 300 words: introduction, proposed solution, deliverables, timeline, price and next step.")
     : (job.length === "long"
-      ? "Write a fuller, well-developed result of about 250 to 500 words, unless the format has a lower limit. Each X post must stay under 280 characters; write a thread if more room is needed."
+      ? "Write a full, in-depth result of about 400 to 700 words, unless the format has a lower limit. Develop each point with specific detail, a concrete example and a clear takeaway. For an X thread write 8 to 10 posts, each under 280 characters. Other X posts stay under 280 characters."
       : "Keep it short: under 120 words. An X post or reply must be under 280 characters.");
 
   const business = currentBusiness || {};
@@ -961,12 +967,13 @@ INSTRUCTIONS:
 - Do not invent facts about the user, their experience or their business.
 - Do not name players, venues, scores, dates, prices or statistics unless they appear in the user's instructions, business profile or search results provided below.
 - Use plain text with clear headings. No Markdown symbols such as **, ### or ---.
+- When the result has several parts (a thread, a series of posts or sections), give each part a short heading on its own line, then its text underneath, and leave a blank line between parts. For a thread the heading line is "Post 1", "Post 2" and so on, followed by a one-line title; the 280-character limit applies to the post text only.
 - Make the result ready for the user to review and edit.
 `;
 }
 
 function showResult(text, sources) {
-  $("resultText").textContent = text;
+  renderResult(text);
   showSources(sources);
   $("resultArea").classList.remove("hidden");
   const job = lastResult.job;
@@ -1091,7 +1098,7 @@ CHANGE REQUESTED: ${REFINEMENTS[change]}
 Return only the revised text, in plain text with no Markdown symbols. Do not add new facts.
 
 TEXT:
-${$("resultText").textContent.slice(0, 9000)}
+${resultRaw.slice(0, 9000)}
 `;
     runGeneration(job, prompt, false, lastResult.rootId);
   });
@@ -1234,7 +1241,7 @@ $("sheet").addEventListener("click", event => {
 
 $("copyBtn").addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText($("resultText").textContent);
+    await navigator.clipboard.writeText(resultRaw);
     $("copyBtn").textContent = "Copied!";
     setTimeout(() => $("copyBtn").textContent = "Copy", 1500);
   } catch (error) {
@@ -1244,19 +1251,19 @@ $("copyBtn").addEventListener("click", async () => {
 
 $("shareTextBtn").addEventListener("click", async () => {
   try {
-    toast(await shareText($("resultText").textContent));
+    toast(await shareText(resultRaw));
   } catch (error) {
     toast(error.message);
   }
 });
 
 $("pdfBtn").addEventListener("click", () => {
-  const text = $("resultText").textContent;
+  const text = resultRaw;
   offerFile(lastResult?.title || "AUCTIFEX result", "pdf", () => makePdf(text));
 });
 
 $("wordBtn").addEventListener("click", () => {
-  const text = $("resultText").textContent;
+  const text = resultRaw;
   offerFile(lastResult?.title || "AUCTIFEX result", "docx", () => makeWord(text));
 });
 
@@ -1490,10 +1497,410 @@ $("clientForm").addEventListener("submit", async event => {
   renderClients();
 });
 
+// ---------- Result sections ----------
+const isHeading = line => {
+  const text = line.trim();
+  return text.length > 0 && text.length <= 70 && !/[.,;:!?]$/.test(text) &&
+    !/^([-•*]|\d+[.)])\s/.test(text);
+};
+
+// Splits a result into headed sections, so each can be opened or closed
+function splitSections(text) {
+  const sections = [];
+  for (const block of text.trim().split(/\n\s*\n/)) {
+    const lines = block.split("\n");
+    if (lines.length > 1 && isHeading(lines[0])) {
+      let title = lines[0].trim();
+      let rest = lines.slice(1);
+      if (/^post\s+\d+/i.test(title) && rest.length > 1 && isHeading(rest[0])) {
+        title += " · " + rest[0].trim();
+        rest = rest.slice(1);
+      }
+      sections.push({ title, body: rest.join("\n").trim() });
+    } else if (sections.length) {
+      sections[sections.length - 1].body += "\n\n" + block.trim();
+    } else {
+      sections.push({ title: "", body: block.trim() });
+    }
+  }
+  return sections;
+}
+
+function renderResult(text) {
+  resultRaw = text;
+  const box = $("resultText");
+  box.innerHTML = "";
+  const sections = splitSections(text);
+  const headed = sections.filter(section => section.title).length;
+  $("sectionTools").classList.toggle("hidden", headed < 2);
+
+  if (headed < 2) {
+    box.textContent = text;
+    return;
+  }
+
+  let opened = false;
+  sections.forEach(section => {
+    if (!section.title) {
+      const intro = document.createElement("p");
+      intro.textContent = section.body;
+      box.appendChild(intro);
+      return;
+    }
+
+    const details = document.createElement("details");
+    details.className = "result-section";
+    details.open = !opened;
+    opened = true;
+
+    const summary = document.createElement("summary");
+    const name = document.createElement("span");
+    name.textContent = section.title;
+    summary.appendChild(name);
+
+    // X posts show their length against the 280 limit
+    if (/^post\s+\d+/i.test(section.title)) {
+      const count = document.createElement("small");
+      count.textContent = `${section.body.length}/280`;
+      if (section.body.length > 280) count.className = "over";
+      summary.appendChild(count);
+    }
+
+    const body = document.createElement("div");
+    body.className = "section-body";
+    body.textContent = section.body;
+
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "secondary-btn section-copy";
+    copy.textContent = "Copy this part";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(section.body);
+        toast("Copied.");
+      } catch {
+        toast("Copy unavailable. Select the text manually.");
+      }
+    });
+
+    details.append(summary, body, copy);
+    box.appendChild(details);
+  });
+}
+
+const setSections = open =>
+  $("resultText").querySelectorAll("details").forEach(item => item.open = open);
+$("expandAll").addEventListener("click", () => setSections(true));
+$("collapseAll").addEventListener("click", () => setSections(false));
+
+// ---------- Post reminders ----------
+const hasPostPro = () =>
+  Boolean(currentProfile?.is_pro || proBucket("social") || proBucket("all"));
+
+async function loadReminders() {
+  if (!supabaseClient || !currentUser) return;
+  try {
+    const { data, error } = await supabaseClient.from("reminders")
+      .select("*").eq("done", false).order("remind_at", { ascending: true }).limit(60);
+    if (error) throw error;
+    reminderCache = data;
+    pushReminders();
+    drawReminders();
+  } catch (error) {
+    // Never let reminders get in the way of logging in
+    console.error("Reminders error:", error);
+  }
+}
+
+// The Android app schedules the alerts itself, so they arrive with the app closed
+function pushReminders() {
+  if (!window.AndroidFiles?.setReminders) return;
+  const upcoming = reminderCache
+    .filter(item => !item.done && new Date(item.remind_at) > new Date())
+    .map(item => ({
+      id: item.id,
+      title: item.title,
+      text: (item.note || "Time to post.").slice(0, 200),
+      when: new Date(item.remind_at).getTime()
+    }));
+  try { window.AndroidFiles.setReminders(JSON.stringify(upcoming)); } catch {}
+}
+
+function notifyStatusText() {
+  if (window.AndroidFiles?.setReminders) {
+    return "Alerts arrive even when the app is closed. If none arrive, allow notifications for AUCTIFEX in your phone's settings.";
+  }
+  if (inOldApp()) return "Install the latest AUCTIFEX app to get alerts when the app is closed.";
+  if (!("Notification" in window)) return "This browser cannot show alerts, so reminders appear inside the app.";
+  return Notification.permission === "granted"
+    ? "Browser alerts are on. They only work while AUCTIFEX is open; the Android app can alert you when it is closed."
+    : "Alerts only work while AUCTIFEX is open in the browser. The Android app can alert you when it is closed.";
+}
+
+function drawReminders() {
+  $("notifyStatus").textContent = notifyStatusText();
+  $("reminderLock").classList.toggle("hidden", hasPostPro());
+  const list = $("reminderList");
+  list.innerHTML = "";
+
+  if (!reminderCache.length) {
+    list.textContent = "No reminders yet.";
+    return;
+  }
+
+  reminderCache.forEach(item => {
+    const card = document.createElement("article");
+    card.className = "client-card";
+    const late = new Date(item.remind_at) <= new Date();
+
+    const title = document.createElement("h4");
+    title.textContent = item.title;
+    const when = document.createElement("p");
+    when.textContent = (late ? "Was due " : "") + new Date(item.remind_at).toLocaleString();
+    if (late) when.className = "due";
+    card.append(title, when);
+
+    if (item.note) {
+      const note = document.createElement("p");
+      note.textContent = item.note.length > 140 ? item.note.slice(0, 140) + "…" : item.note;
+      card.appendChild(note);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "chip-row";
+    const button = (label, className, run) => {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = className;
+      element.textContent = label;
+      element.addEventListener("click", run);
+      actions.appendChild(element);
+    };
+
+    if (item.note) {
+      button("Copy text", "secondary-btn", async () => {
+        try { await navigator.clipboard.writeText(item.note); toast("Copied."); }
+        catch { toast("Copy unavailable."); }
+      });
+    }
+    button("Done", "secondary-btn", async () => {
+      await supabaseClient.from("reminders").update({ done: true }).eq("id", item.id);
+      loadReminders();
+    });
+    button("Delete", "delete-client", async () => {
+      await supabaseClient.from("reminders").delete().eq("id", item.id);
+      loadReminders();
+    });
+    card.appendChild(actions);
+    list.appendChild(card);
+  });
+}
+
+function setReminderMinimum() {
+  const soon = new Date(Date.now() - new Date().getTimezoneOffset() * 60000 + 60000);
+  $("reminderWhen").min = soon.toISOString().slice(0, 16);
+}
+
+$("reminderForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!requireLogin("Log in to set reminders.", "reminders")) return;
+
+  if (!hasPostPro()) {
+    showMessage($("reminderMessage"), "Reminders come with Social Media Pro or All-tools Pro.");
+    return;
+  }
+
+  const when = new Date($("reminderWhen").value);
+  if (Number.isNaN(when.getTime()) || when.getTime() < Date.now() + 30000) {
+    showMessage($("reminderMessage"), "Choose a time in the future.");
+    return;
+  }
+
+  const { error } = await supabaseClient.from("reminders").insert({
+    title: $("reminderTitle").value.trim(),
+    note: $("reminderNote").value.trim(),
+    remind_at: when.toISOString()
+  });
+
+  if (error) {
+    console.error("Reminder error:", error);
+    showMessage($("reminderMessage"),
+      error.message?.includes("REMINDER_PRO") ? "Reminders come with Social Media Pro or All-tools Pro."
+      : error.message?.includes("REMINDER_LIMIT") ? "You can have up to 50 reminders waiting. Delete one first."
+      : "Could not save the reminder. Try again.");
+    return;
+  }
+
+  $("reminderForm").reset();
+  showMessage($("reminderMessage"), "Reminder saved.", "success");
+  loadReminders();
+});
+
+$("reminderUpgrade").addEventListener("click", () => go("plans"));
+
+$("notifyBtn").addEventListener("click", async () => {
+  if (window.AndroidFiles?.askNotifications) {
+    window.AndroidFiles.askNotifications();
+  } else if (inOldApp()) {
+    showMessage($("reminderMessage"), "Install the latest AUCTIFEX app first.");
+  } else if ("Notification" in window) {
+    await Notification.requestPermission();
+  } else {
+    showMessage($("reminderMessage"), "This browser cannot show alerts.");
+  }
+  drawReminders();
+});
+
+$("remindBtn").addEventListener("click", () => {
+  if (!requireLogin("Log in to set a reminder.", "reminders")) return;
+  go("reminders");
+  setReminderMinimum();
+  $("reminderTitle").value = `Post: ${(lastResult?.title || "my result").slice(0, 150)}`;
+  $("reminderNote").value = resultRaw.slice(0, 1000);
+});
+
+// In-app alert when a reminder comes due while AUCTIFEX is open
+function seenReminders() {
+  try { return new Set(JSON.parse(localStorage.getItem("auc_seen") || "[]")); }
+  catch { return new Set(); }
+}
+
+function checkDueReminders() {
+  if (!currentUser || !reminderCache.length) return;
+  const seen = seenReminders();
+  let changed = false;
+
+  reminderCache.forEach(item => {
+    const due = new Date(item.remind_at).getTime();
+    if (item.done || seen.has(item.id) || due > Date.now()) return;
+    seen.add(item.id);
+    changed = true;
+    if (Date.now() - due > 6 * 3600000) return; // too old to announce
+    toast(`Reminder: ${item.title}`);
+    if (!window.AndroidFiles && "Notification" in window && Notification.permission === "granted") {
+      try { new Notification("AUCTIFEX reminder", { body: item.title }); } catch {}
+    }
+  });
+
+  if (changed) {
+    try { localStorage.setItem("auc_seen", JSON.stringify([...seen].slice(-200))); } catch {}
+    drawReminders();
+  }
+}
+
+setInterval(checkDueReminders, 30000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") loadReminders();
+});
+
+// ---------- Settings ----------
+const START_TOOLS = ["social", "bio", "proposal", "clients"];
+function startPref() {
+  try {
+    const saved = localStorage.getItem("auc_start");
+    if (START_TOOLS.includes(saved)) return saved;
+  } catch {}
+  return "social";
+}
+
+function fillSettings() {
+  const since = currentUser.created_at ? new Date(currentUser.created_at).toLocaleDateString() : "";
+  $("accountEmail").textContent =
+    [currentUser.email || "", since ? `Member since ${since}` : ""].filter(Boolean).join("\n");
+  $("defaultLength").value = pref();
+  $("startTool").value = startPref();
+  $("defaultCurrency").value = currency;
+  $("settingsNotify").textContent =
+    `Post reminders are part of Social Media Pro and All-tools Pro. ${notifyStatusText()}`;
+  const where = window.AndroidFiles ? "Android app" : inOldApp() ? "Android app (needs updating)" : "Web browser";
+  $("appInfo").textContent = `Running in: ${where}\nVersion: ${APP_VERSION}`;
+  $("settingsBubble").classList.toggle("hidden", !window.AndroidFiles?.toggleBubble);
+  showMessage($("settingsMessage"), "");
+}
+
+$("startTool").addEventListener("change", () => {
+  try { localStorage.setItem("auc_start", $("startTool").value); } catch {}
+  showMessage($("settingsMessage"), "Saved.", "success");
+});
+
+$("defaultCurrency").addEventListener("change", () => {
+  currency = $("defaultCurrency").value;
+  try { localStorage.setItem("auc_currency", currency); } catch {}
+  drawPrices();
+  showMessage($("settingsMessage"), "Saved.", "success");
+});
+
+$("settingsPlans").addEventListener("click", () => go("plans"));
+$("settingsReminders").addEventListener("click", () => go("reminders"));
+$("settingsLogout").addEventListener("click", () => $("logoutBtn").click());
+$("settingsBubble").addEventListener("click", () => window.AndroidFiles?.toggleBubble());
+$("refreshApp").addEventListener("click", () => {
+  window.location.href = window.location.pathname + "?refresh=" + Date.now();
+});
+
+$("settingsHistoryExport").addEventListener("click", async () => {
+  const { data, error } = await supabaseClient.from("saved_results")
+    .select("*").order("created_at", { ascending: false }).limit(500);
+  if (error) return toast("Could not load your history.");
+  if (!data.length) return toast("There is no history to export yet.");
+  const rows = [["Date", "Title", "Result"], ...data.map(item =>
+    [new Date(item.created_at).toLocaleDateString(), item.title, item.content])];
+  offerFile("AUCTIFEX history", "xlsx", () => makeExcel("History", rows));
+});
+
+$("settingsClientExport").addEventListener("click", async () => {
+  const { data, error } = await supabaseClient.from("clients")
+    .select("*").order("created_at", { ascending: false });
+  if (error) return toast("Could not load your clients.");
+  if (!data.length) return toast("There are no clients to export yet.");
+  const rows = [["Name", "Project", "Category", "Status", "Follow-up", "Notes", "Added"],
+    ...data.map(c => [c.name, c.service, c.category || "", c.status,
+      c.follow_up || "", c.notes || "", new Date(c.created_at).toLocaleDateString()])];
+  offerFile("AUCTIFEX clients", "xlsx", () => makeExcel("Clients", rows));
+});
+
+$("clearHistoryBtn").addEventListener("click", async () => {
+  if (!confirm("Delete all your saved results? This cannot be undone.")) return;
+  const { error } = await supabaseClient.from("saved_results").delete().gte("created_at", "1970-01-01");
+  if (error) return showMessage($("settingsMessage"), "Could not delete your history. Try again.");
+  historyCache = [];
+  showMessage($("settingsMessage"), "Your history was deleted.", "success");
+});
+
+// ---------- Support ----------
+function diagnostics() {
+  const where = window.AndroidFiles ? "Android app" : inOldApp() ? "Android app (old version)" : "Browser";
+  return [
+    `Account: ${currentUser?.email || "not logged in"}`,
+    `Where: ${where}`,
+    `Version: ${APP_VERSION}`,
+    `Time: ${new Date().toString()}`,
+    `Device: ${navigator.userAgent.slice(0, 120)}`
+  ].join("\n");
+}
+
+function fillSupport() {
+  const mail = (subject, intro) =>
+    `mailto:erelxjadei@gmail.com?subject=${encodeURIComponent(subject)}&body=` +
+    encodeURIComponent(`${intro}\n\n\n--- Details (please keep) ---\n${diagnostics()}`);
+  $("supportMail").href = mail("AUCTIFEX support", "Tell us what you were doing and what you saw:");
+  $("supportPayMail").href = mail("AUCTIFEX payment problem",
+    "Date and time of payment:\nAmount:\nWhat you bought:\nWhat happened:");
+}
+
+$("copyDiagnostics").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(diagnostics());
+    toast("Copied. Paste it into your message.");
+  } catch {
+    toast("Copy unavailable.");
+  }
+});
+
 // ---------- Initialize ----------
 async function initializeApp() {
   setAuthMode("login");
-  selectTool("social");
+  selectTool(startPref());
   restoreDraft();
   if (!recovering) history.replaceState({ view: "home" }, "");
 

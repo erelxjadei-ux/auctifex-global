@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -37,6 +37,7 @@
       <button type="button" data-view="history">History</button>
       <button type="button" data-view="business">Business profile</button>
       <button type="button" data-view="plans">Plans &amp; credits</button>
+      <button type="button" data-view="reminders">Post reminders</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
       <button type="button" data-view="support">Support</button>
       <button type="button" id="bubbleBtn" class="hidden">Floating button</button>
@@ -165,12 +166,17 @@
           <h3>Your result</h3>
           <button id="copyBtn" class="secondary-btn" type="button">Copy</button>
         </div>
+        <div id="sectionTools" class="chip-row hidden">
+          <button type="button" id="expandAll" class="secondary-btn">Expand all</button>
+          <button type="button" id="collapseAll" class="secondary-btn">Collapse all</button>
+        </div>
         <div id="resultText" class="result-text"></div>
         <ul id="resultSources" class="result-sources"></ul>
         <div class="chip-row">
           <button type="button" id="shareTextBtn" class="secondary-btn">Share</button>
           <button type="button" id="pdfBtn" class="secondary-btn">PDF</button>
           <button type="button" id="wordBtn" class="secondary-btn">Word</button>
+          <button type="button" id="remindBtn" class="secondary-btn">Remind me</button>
         </div>
         <div class="chip-row">
           <button type="button" class="secondary-btn refine-btn" data-refine="shorter">Shorter</button>
@@ -293,7 +299,7 @@
     </article>
     <article class="client-card">
       <h4>Social Media Pro · <span data-price="social">₦5,600</span></h4>
-      <p>150 Social Media credits for 30 days.</p>
+      <p>150 Social Media credits for 30 days, plus post reminders.</p>
       <button type="button" class="secondary-btn buy-option" data-product="social">Buy</button>
     </article>
     <article class="client-card">
@@ -313,32 +319,93 @@
     </article>
     <article class="client-card">
       <h4>All-tools Pro · <span data-price="all">₦16,800</span></h4>
-      <p>500 credits for all writing tools, plus Client Tracker Pro, for 30 days.</p>
+      <p>500 credits for all writing tools, plus Client Tracker Pro and post reminders, for 30 days.</p>
       <button type="button" class="secondary-btn buy-option" data-product="all">Buy</button>
     </article>
     <p class="welcome-description">One-time payments. Nothing renews automatically.</p>
     <button type="button" id="checkPaymentBtn" class="text-link">I paid but don't see my purchase</button>
   </section>
 
+  <section id="remindersView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>Post reminders</h2>
+    <p id="reminderLock" class="welcome-description hidden">Reminders come with Social Media Pro and All-tools Pro. <button type="button" id="reminderUpgrade" class="text-link">See plans</button></p>
+    <p id="notifyStatus" class="welcome-description"></p>
+    <button type="button" id="notifyBtn" class="secondary-btn">Turn on notifications</button>
+    <form id="reminderForm">
+      <label for="reminderTitle">What to post</label>
+      <input id="reminderTitle" maxlength="200" placeholder="e.g. Post part 2 of my thread" required>
+      <label for="reminderNote">Notes (optional)</label>
+      <textarea id="reminderNote" rows="3" maxlength="1000" placeholder="Paste the text you want to post"></textarea>
+      <label for="reminderWhen">Remind me on</label>
+      <input id="reminderWhen" type="datetime-local" required>
+      <button class="primary-btn" type="submit">Save reminder</button>
+    </form>
+    <p id="reminderMessage" class="message" aria-live="polite"></p>
+    <h3>Coming up</h3>
+    <div id="reminderList"></div>
+  </section>
+
   <section id="settingsView" class="workspace page hidden">
     <button type="button" class="text-link back-btn">← Back</button>
     <h2>Account &amp; settings</h2>
-    <p id="accountEmail" class="balance"></p>
+
+    <h3>Account</h3>
+    <article class="client-card">
+      <p id="accountEmail" class="balance"></p>
+      <p id="settingsPlan" class="balance"></p>
+      <button type="button" id="settingsPlans" class="secondary-btn">Plans &amp; credits</button>
+    </article>
+
+    <h3>Preferences</h3>
     <label for="defaultLength">Default answer length</label>
     <select id="defaultLength">
       <option value="auto">Automatic (long for proposals)</option>
       <option value="short">Short</option>
       <option value="long">Long</option>
     </select>
+    <label for="startTool">Open the app on</label>
+    <select id="startTool">
+      <option value="social">Social Media Studio</option>
+      <option value="bio">Bio Optimizer</option>
+      <option value="proposal">Proposal Writer</option>
+      <option value="clients">Client Tracker</option>
+    </select>
+    <label for="defaultCurrency">Show prices in</label>
+    <select id="defaultCurrency">
+      <option value="NGN">Naira ₦</option>
+      <option value="USD">US dollars $</option>
+    </select>
+
+    <h3>Notifications</h3>
+    <p id="settingsNotify" class="welcome-description"></p>
+    <button type="button" id="settingsReminders" class="secondary-btn">Post reminders</button>
+
+    <h3>Your data</h3>
+    <div class="chip-row">
+      <button type="button" id="settingsHistoryExport" class="secondary-btn">History to Excel</button>
+      <button type="button" id="settingsClientExport" class="secondary-btn">Clients to Excel</button>
+    </div>
+    <button type="button" id="clearHistoryBtn" class="delete-client">Delete all my history</button>
+
+    <h3>Security</h3>
     <form id="passwordForm">
       <label for="changePassword">Change password</label>
       <input id="changePassword" type="password" minlength="6" autocomplete="new-password" placeholder="New password" required>
       <button class="primary-btn" type="submit">Save password</button>
     </form>
+    <button type="button" id="settingsLogout" class="secondary-btn">Log out</button>
     <p id="settingsMessage" class="message" aria-live="polite"></p>
+
+    <h3>About this app</h3>
+    <p id="appInfo" class="balance"></p>
+    <button type="button" id="settingsBubble" class="secondary-btn hidden">Floating button on or off</button>
+    <button type="button" id="refreshApp" class="secondary-btn">Refresh the app</button>
+    <p><a class="text-link" href="privacy.html">Privacy</a> <a class="text-link" href="terms.html">Terms &amp; refunds</a></p>
+
     <div class="client-card danger-zone">
       <h4>Delete account</h4>
-      <p>This permanently removes your account, clients, history and unused credits.</p>
+      <p>This permanently removes your account, clients, history, reminders and unused credits. Payment records kept by Flutterwave are not removed.</p>
       <label for="deleteConfirm">Type DELETE to confirm</label>
       <input id="deleteConfirm" autocomplete="off">
       <button type="button" id="deleteAccountBtn" class="delete-client">Delete my account</button>
@@ -348,8 +415,38 @@
   <section id="supportView" class="workspace page hidden">
     <button type="button" class="text-link back-btn">← Back</button>
     <h2>Support</h2>
-    <p class="welcome-description">Tell us what you were doing and what you saw. Never send your password or card details.</p>
-    <p><a class="text-link" href="mailto:erelxjadei@gmail.com?subject=AUCTIFEX%20support">Email erelxjadei@gmail.com</a></p>
+    <p class="welcome-description">Most questions are answered below. If yours isn't, email us and we will reply by email. Never send your password or card details.</p>
+
+    <h3>Common questions</h3>
+    <details class="faq"><summary>How many credits does a result use?</summary>
+      <p>A short answer uses 1 credit. A long answer uses 1 more, and web research uses 1 more. The first change you make to a new result (Shorter, More formal or Rewrite) is free; after that each change uses credits. If a generation fails, the credits are returned automatically.</p></details>
+    <details class="faq"><summary>Which credits does each tool use?</summary>
+      <p>Bought credits and your 10 free credits work on every writing tool. Social Media, Bio Optimizer and Proposal Writer Pro credits work only on their own tool. All-tools Pro credits work on all three. The app spends from a plan balance first, then from your bought credits. Client Tracker Pro uses no credits.</p></details>
+    <details class="faq"><summary>I paid but I don't see my purchase</summary>
+      <p>Do not pay again. Wait a minute, open Plans &amp; credits and tap "I paid but don't see my purchase". If it still isn't there after 10 minutes, email us using the payment button below with the date, amount and the email on your account.</p></details>
+    <details class="faq"><summary>Do credits expire? Do plans renew by themselves?</summary>
+      <p>Bought credits never expire. Pro plans are one-time payments that last 30 days and do not renew automatically; unused Pro credits end with the 30 days. Buying the same plan again before it ends adds the new credits and extends the date.</p></details>
+    <details class="faq"><summary>How do post reminders work?</summary>
+      <p>Social Media Pro and All-tools Pro users can set a date and time to be reminded to post. In the Android app the alert arrives even when the app is closed, once notifications are allowed. In a browser it only works while AUCTIFEX is open.</p></details>
+    <details class="faq"><summary>How do I use the floating button?</summary>
+      <p>It is in the Android app only. Open the menu, tap Floating button, and allow "Display over other apps". If it disappears, set AUCTIFEX to "Unrestricted" in your phone's battery settings.</p></details>
+    <details class="faq"><summary>Saving and sharing PDF, Word or Excel files</summary>
+      <p>Tap PDF or Word under a result, then choose Save to phone or Share. Excel is for your client list and history. If the app says to update, install the latest app from the download page.</p></details>
+    <details class="faq"><summary>My generation failed</summary>
+      <p>Your credits are returned. Try again in a minute, or use a shorter description. Web research can fail when sources are slow, so try without it.</p></details>
+    <details class="faq"><summary>I forgot my password</summary>
+      <p>On the login screen tap "Forgot password" and follow the email link. Check your spam folder.</p></details>
+    <details class="faq"><summary>Refunds</summary>
+      <p>Credits and plans are non-refundable once bought, except for duplicate charges or a paid purchase that was not delivered. Contact us within 7 days. See Terms &amp; refunds for the full wording.</p></details>
+    <details class="faq"><summary>How do I delete my account?</summary>
+      <p>Open the menu, then Account &amp; settings, and use Delete account at the bottom.</p></details>
+
+    <h3>Contact us</h3>
+    <p class="welcome-description">The buttons below add your account email, app version and device to the message so we can help faster.</p>
+    <p><a id="supportMail" class="text-link" href="mailto:erelxjadei@gmail.com">Email support</a></p>
+    <p><a id="supportPayMail" class="text-link" href="mailto:erelxjadei@gmail.com">Report a payment problem</a></p>
+    <button type="button" id="copyDiagnostics" class="secondary-btn">Copy my details</button>
+    <p><a class="text-link" href="privacy.html">Privacy</a> <a class="text-link" href="terms.html">Terms &amp; refunds</a></p>
   </section>
 </main>
 
@@ -372,6 +469,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

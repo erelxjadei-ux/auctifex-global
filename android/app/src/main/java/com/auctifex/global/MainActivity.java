@@ -116,6 +116,29 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setReminders(String json) {
+            if (!onOurSite || json == null || json.length() > 200000) return;
+            try {
+                Reminders.replaceAll(MainActivity.this, json);
+            } catch (Exception error) {
+                // A bad list is ignored; the next sync sends a fresh one
+            }
+        }
+
+        @JavascriptInterface
+        public void askNotifications() {
+            if (!onOurSite) return;
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                        Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 2);
+                } else {
+                    tell("Notifications are allowed. If none arrive, check AUCTIFEX in your phone's notification settings.");
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void toggleBubble() {
             if (!onOurSite) return;
             runOnUiThread(() -> switchBubble());

@@ -831,3 +831,78 @@ input[type="date"] {
   width: 100%;
   margin-top: 10px;
 }
+
+/* Result sections, FAQ and headings */
+.result-section {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.result-section summary,
+.faq summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.result-section summary small {
+  flex: none;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.result-section summary small.over {
+  color: #e8c47a;
+}
+
+.section-body {
+  padding: 0 12px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.section-copy {
+  margin: 0 12px 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.faq {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.faq p {
+  margin: 0;
+  padding: 0 12px 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.page h3 {
+  margin: 26px 0 8px;
+  font-size: 15px;
+  color: var(--silver);
+}
+
+.page select {
+  width: 100%;
+}
+
+#notifyBtn,
+#settingsPlans,
+#settingsReminders,
+#settingsLogout,
+#settingsBubble,
+#refreshApp,
+#copyDiagnostics,
+#clearHistoryBtn {
+  width: 100%;
+  margin-top: 10px;
+}

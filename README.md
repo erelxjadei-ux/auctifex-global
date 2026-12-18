@@ -15,3 +15,4 @@ The payments function is deployed under the address `bright-worker`.
 
 Plans, credit costs and business profiles: run `supabase/migrations/20261216_upgrade.sql`, then redeploy both functions.
 \nDollar prices, 10 starting credits and the free first rewrite: run `supabase/migrations/20261217_usd_and_credits.sql`, then redeploy both functions.\n
+Post reminders: run `supabase/migrations/20261218_reminders.sql`.
