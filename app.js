@@ -1504,9 +1504,15 @@ const isHeading = line => {
     !/^([-•*]|\d+[.)])\s/.test(text);
 };
 
-// Splits a result into headed sections, so each can be opened or closed
+// Splits a result into headed sections, so each can be opened or closed.
+// A heading may have its text directly underneath or after a blank line.
 function splitSections(text) {
   const sections = [];
+  const add = body => {
+    const last = sections[sections.length - 1];
+    last.body = last.body ? last.body + "\n\n" + body : body;
+  };
+
   for (const block of text.trim().split(/\n\s*\n/)) {
     const lines = block.split("\n");
     if (lines.length > 1 && isHeading(lines[0])) {
@@ -1517,8 +1523,10 @@ function splitSections(text) {
         rest = rest.slice(1);
       }
       sections.push({ title, body: rest.join("\n").trim() });
+    } else if (lines.length === 1 && isHeading(lines[0])) {
+      sections.push({ title: lines[0].trim(), body: "" });
     } else if (sections.length) {
-      sections[sections.length - 1].body += "\n\n" + block.trim();
+      add(block.trim());
     } else {
       sections.push({ title: "", body: block.trim() });
     }
@@ -1531,7 +1539,7 @@ function renderResult(text) {
   const box = $("resultText");
   box.innerHTML = "";
   const sections = splitSections(text);
-  const headed = sections.filter(section => section.title).length;
+  const headed = sections.filter(section => section.title && section.body).length;
   $("sectionTools").classList.toggle("hidden", headed < 2);
 
   if (headed < 2) {
@@ -1541,10 +1549,12 @@ function renderResult(text) {
 
   let opened = false;
   sections.forEach(section => {
-    if (!section.title) {
-      const intro = document.createElement("p");
-      intro.textContent = section.body;
-      box.appendChild(intro);
+    // Text with no heading, or a heading with nothing under it (a title or a signature)
+    if (!section.title || !section.body) {
+      const line = document.createElement("p");
+      line.textContent = section.title || section.body;
+      if (!section.body) line.className = "result-title";
+      box.appendChild(line);
       return;
     }
 
