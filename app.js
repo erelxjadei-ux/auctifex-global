@@ -113,7 +113,7 @@ let clientCache = [];
 let historyCache = [];
 let resultRaw = ""; // the plain text of the result, whatever is drawn on screen
 let reminderCache = [];
-const APP_VERSION = "18 Dec 2026, build 9";
+const APP_VERSION = "18 Dec 2026, build 10";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -168,6 +168,10 @@ function showView(view) {
   if (NEEDS_LOGIN.includes(view) && !currentUser) view = "home";
   if (view === "auth" && currentUser && !recovering) view = "home";
   VIEWS.forEach(name => viewElement(name).classList.toggle("hidden", name !== view));
+  const shown = viewElement(view);
+  shown.classList.remove("page-in");
+  void shown.offsetWidth; // restart the fade
+  shown.classList.add("page-in");
   $("menuOverlay").classList.add("hidden");
   $("sheet").classList.add("hidden");
   $("balances").classList.add("hidden");
@@ -184,11 +188,35 @@ function showView(view) {
 
 // Uses the browser's history, so the phone's Back button works
 function go(view) {
-  if (history.state?.view !== view) history.pushState({ view }, "");
+  if (history.state?.overlay) history.replaceState({ view }, "");
+  else if (history.state?.view !== view) history.pushState({ view }, "");
   showView(view);
 }
 
-window.addEventListener("popstate", event => showView(event.state?.view || "home"));
+// Menu and pop-up sheets also take one Back press to close
+const OVERLAYS = ["menuOverlay", "sheet", "balances"];
+let quietPop = false;
+function openOverlay(id) {
+  if ($(id).classList.contains("hidden")) {
+    history.pushState({ view: history.state?.view || "home", overlay: true }, "");
+  }
+  $(id).classList.remove("hidden");
+}
+function closeOverlay(id) {
+  const wasOpen = !$(id).classList.contains("hidden");
+  $(id).classList.add("hidden");
+  if (wasOpen && history.state?.overlay && OVERLAYS.every(name => $(name).classList.contains("hidden"))) {
+    quietPop = true;
+    history.back();
+  }
+}
+
+window.addEventListener("popstate", event => {
+  if (quietPop) { quietPop = false; return; }
+  const open = OVERLAYS.filter(name => !$(name).classList.contains("hidden"));
+  if (open.length) { open.forEach(name => $(name).classList.add("hidden")); return; }
+  showView(event.state?.view || "home");
+});
 
 document.querySelectorAll(".back-btn").forEach(button => {
   button.addEventListener("click", () => {
@@ -211,17 +239,17 @@ function openLogin() {
   requireLogin("Log in to continue to your workspace.");
 }
 
-$("menuBtn").addEventListener("click", () => $("menuOverlay").classList.remove("hidden"));
-$("menuClose").addEventListener("click", () => $("menuOverlay").classList.add("hidden"));
+$("menuBtn").addEventListener("click", () => openOverlay("menuOverlay"));
+$("menuClose").addEventListener("click", () => closeOverlay("menuOverlay"));
 $("menuOverlay").addEventListener("click", event => {
-  if (event.target === $("menuOverlay")) $("menuOverlay").classList.add("hidden");
+  if (event.target === $("menuOverlay")) closeOverlay("menuOverlay");
 });
 $("menuLogin").addEventListener("click", openLogin);
 $("headerBtn").addEventListener("click", () => currentUser ? openBalances() : openLogin());
-$("balanceClose").addEventListener("click", () => $("balances").classList.add("hidden"));
+$("balanceClose").addEventListener("click", () => closeOverlay("balances"));
 $("balanceBuy").addEventListener("click", () => go("plans"));
 $("balances").addEventListener("click", event => {
-  if (event.target === $("balances")) $("balances").classList.add("hidden");
+  if (event.target === $("balances")) closeOverlay("balances");
 });
 
 document.querySelectorAll(".menu-list [data-view]").forEach(button => {
@@ -283,7 +311,7 @@ function drawBalances() {
 
 async function openBalances() {
   drawBalances();
-  $("balances").classList.remove("hidden");
+  openOverlay("balances");
   await loadProfile();
   drawBalances();
 }
@@ -1158,7 +1186,7 @@ let sheetJob = null;
 function offerFile(title, extension, build) {
   sheetJob = { title, extension, build };
   $("sheetTitle").textContent = fileName(title, extension);
-  $("sheet").classList.remove("hidden");
+  openOverlay("sheet");
 }
 
 async function finishFile(share) {
@@ -1179,9 +1207,9 @@ async function finishFile(share) {
 
 $("sheetSave").addEventListener("click", () => finishFile(false));
 $("sheetShare").addEventListener("click", () => finishFile(true));
-$("sheetCancel").addEventListener("click", () => $("sheet").classList.add("hidden"));
+$("sheetCancel").addEventListener("click", () => closeOverlay("sheet"));
 $("sheet").addEventListener("click", event => {
-  if (event.target === $("sheet")) $("sheet").classList.add("hidden");
+  if (event.target === $("sheet")) closeOverlay("sheet");
 });
 
 $("copyBtn").addEventListener("click", async () => {
@@ -1789,7 +1817,12 @@ $("settingsPlans").addEventListener("click", () => go("plans"));
 $("settingsReminders").addEventListener("click", () => go("reminders"));
 $("settingsLogout").addEventListener("click", () => $("logoutBtn").click());
 $("settingsBubble").addEventListener("click", () => window.AndroidFiles?.toggleBubble());
-$("refreshApp").addEventListener("click", () => {
+$("refreshApp").addEventListener("click", async () => {
+  try {
+    const registrations = await navigator.serviceWorker?.getRegistrations?.() || [];
+    await Promise.all(registrations.map(item => item.unregister()));
+    for (const key of await caches?.keys?.() || []) await caches.delete(key);
+  } catch {}
   window.location.href = window.location.pathname + "?refresh=" + Date.now();
 });
 
@@ -1894,3 +1927,45 @@ async function initializeApp() {
 }
 
 initializeApp();
+
+
+// ---------- App feel: offline notice, install button, offline copy ----------
+function showOffline() {
+  $("offlineBar").classList.toggle("hidden", navigator.onLine);
+}
+window.addEventListener("online", () => { showOffline(); toast("Back online."); });
+window.addEventListener("offline", showOffline);
+showOffline();
+
+// Fade the opening screen away once the page is ready
+window.addEventListener("load", () => {
+  setTimeout(() => {
+    $("splash").classList.add("done");
+    setTimeout(() => $("splash").remove(), 500);
+  }, 350);
+});
+
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  installPrompt = event;
+  $("installApp").classList.remove("hidden");
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  $("installApp").classList.add("hidden");
+});
+$("installApp").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $("installApp").classList.add("hidden");
+});
+// iPhone has no install button; show the manual steps instead
+const onIphone = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.navigator.standalone;
+$("iosInstall").classList.toggle("hidden", !onIphone);
+
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}

@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#08090b"));
+        web.setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
         setContentView(web);
 
         WebSettings settings = web.getSettings();
@@ -74,8 +75,11 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (!request.isForMainFrame()) return;
                 String page = "<body style='background:#08090b;color:#f4f5f7;font-family:sans-serif;"
-                        + "text-align:center;padding-top:40%'><h3>No connection</h3>"
-                        + "<p><a style='color:#c5c9d0' href='" + HOME + "'>Try again</a></p></body>";
+                        + "text-align:center;padding:40% 24px 0'><h3>You are offline</h3>"
+                        + "<p style='color:#9298a3'>Check your connection, then try again.</p>"
+                        + "<p><a style='display:inline-block;padding:12px 28px;border:1px solid #30343d;"
+                        + "border-radius:10px;color:#f4f5f7;text-decoration:none' href='" + HOME
+                        + "'>Try again</a></p></body>";
                 view.loadDataWithBaseURL(HOME, page, "text/html", "utf-8", null);
             }
         });

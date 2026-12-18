@@ -912,3 +912,40 @@ input[type="date"] {
   margin: 12px 0 8px;
   font-weight: 700;
 }
+
+
+/* ---------- App feel ---------- */
+html { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }
+button, .menu-list, .tabs, label, .brand, .site-header {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+button { touch-action: manipulation; }
+button:active { transform: scale(0.97); }
+
+.splash {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  background: var(--black);
+  transition: opacity 0.4s ease;
+}
+.splash img { width: 96px; height: 96px; object-fit: contain; margin-bottom: 10px; animation: splash-pulse 1.4s ease-in-out infinite; }
+.splash strong { letter-spacing: 4px; font-size: 20px; }
+.splash span { letter-spacing: 6px; font-size: 11px; color: var(--muted); }
+.splash.done { opacity: 0; pointer-events: none; }
+@keyframes splash-pulse { 50% { transform: scale(1.06); opacity: 0.85; } }
+
+.page-in { animation: page-in 0.22s ease-out; }
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+.offline-bar {
+  position: sticky; top: 0; z-index: 60;
+  padding: 8px 12px; text-align: center; font-size: 13px;
+  background: #3a2a1a; color: #f0d9b5; border-bottom: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-in, .splash img { animation: none; }
+  button:active { transform: none; }
+}
