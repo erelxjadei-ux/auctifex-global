@@ -7,6 +7,99 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+// ---------- Prompts live here, on the server, so the website never ships them ----------
+type Job = {
+  tool: "social" | "bio" | "proposal";
+  toolName: string;
+  platform: string;
+  task: string;
+  userText: string;
+  length: "short" | "long";
+};
+type Business = Record<string, string | null | undefined>;
+
+function buildPrompt(job: Job, business: Business): string {
+  const lengthRule = job.tool === "proposal"
+    ? (job.length === "long"
+      ? "Write a complete, detailed proposal of about 600 to 900 words with these sections: Introduction, Understanding the Client's Needs, Proposed Solution, Scope and Deliverables, Timeline (broken into stages), Investment and Payment Terms, Client Responsibilities, Why Work With Me, Next Steps. Explain how each part benefits the client. Do not just list the user's details back."
+      : "Write a concise proposal of about 200 to 300 words: introduction, proposed solution, deliverables, timeline, price and next step.")
+    : (job.length === "long"
+      ? "Write a full, in-depth result of about 400 to 700 words, unless the format has a lower limit. Develop each point with specific detail, a concrete example and a clear takeaway. For an X thread write 8 to 10 posts, each under 280 characters. Other X posts stay under 280 characters."
+      : "Keep it short: under 120 words. An X post or reply must be under 280 characters.");
+
+  const about = [
+    ["Name", business.name], ["About", business.about], ["Services", business.services],
+    ["Prices", business.prices], ["Contact", business.contact]
+  ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n");
+
+  const signature = job.tool === "proposal"
+    ? `\n- For anything not supplied, such as payment terms, suggest it and mark it (suggested). Sign it as ${business.name || "[Your name]"}, never as AUCTIFEX GLOBAL.`
+    : "";
+
+  return `
+You are AUCTIFEX GLOBAL, a professional AI growth assistant.
+
+TOOL: ${job.toolName}
+TASK: ${job.task}
+${job.platform ? `SOCIAL MEDIA PLATFORM: ${job.platform}` : ""}
+
+USER INSTRUCTIONS:
+${job.userText}
+${about ? `\nUSER'S BUSINESS PROFILE (true facts about the writer; use only what is relevant):\n${about}` : ""}
+
+INSTRUCTIONS:
+- Produce a polished, useful and professional result.
+- Adapt the tone, structure and format to the selected task.
+- For social media, adapt the writing style to the selected platform.
+- Give ONE result only. No alternative options, introduction, explanation or extra tips.
+- ${lengthRule}${signature}
+- Do not invent facts about the user, their experience or their business.
+- Do not name players, venues, scores, dates, prices or statistics unless they appear in the user's instructions, business profile or search results provided below.
+- Use plain text with clear headings. No Markdown symbols such as **, ### or ---.
+- When the result has several parts (a thread, a series of posts or sections), give each part a short heading on its own line, then its text underneath, and leave a blank line between parts. For a thread the heading line is "Post 1", "Post 2" and so on, followed by a one-line title; the 280-character limit applies to the post text only.
+- Make the result ready for the user to review and edit.
+`;
+}
+
+const REFINEMENTS: Record<string, string> = {
+  shorter: "Make it clearly shorter, about half the length, keeping the key points.",
+  formal: "Make the tone more formal and professional.",
+  rewrite: "Rewrite it with fresh wording and a different opening, keeping the same facts.",
+};
+
+function buildRefinePrompt(job: Job, change: string, text: string): string {
+  return `
+You are AUCTIFEX GLOBAL, a professional writing editor.
+
+TASK THE TEXT WAS WRITTEN FOR: ${job.toolName}, ${job.task}
+
+CHANGE REQUESTED: ${REFINEMENTS[change]}
+
+Return only the revised text, in plain text with no Markdown symbols. Do not add new facts.
+
+TEXT:
+${text}
+`;
+}
+
+const clip = (value: unknown, max: number) =>
+  typeof value === "string" ? value.trim().slice(0, max) : "";
+
+// Checks what the browser sent and returns a clean job, or null
+function readJob(raw: any, tool: Job["tool"], length: Job["length"]): Job | null {
+  if (!raw || typeof raw !== "object") return null;
+  const userText = clip(raw.userText, 5000);
+  if (!userText) return null;
+  return {
+    tool,
+    length,
+    userText,
+    platform: clip(raw.platform, 40),
+    toolName: clip(raw.toolName, 80) || "AUCTIFEX writing tool",
+    task: clip(raw.task, 120) || "Content",
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -86,17 +179,44 @@ Deno.serve(async (req) => {
     });
 
     const body = await req.json();
-    const prompt = body.prompt;
-
-    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 12000) {
-      return respond({ error: "Invalid prompt." }, 400);
-    }
 
     // The server decides the cost: 1, plus 1 for long, plus 1 for research
-    const tool = ["social", "bio", "proposal"].includes(body.tool)
+    const tool: Job["tool"] = ["social", "bio", "proposal"].includes(body.tool)
       ? body.tool
       : "social";
     const long = body.length === "long";
+
+    // New format: the browser sends what the user chose and the server writes the prompt.
+    // Older pages still send a finished prompt; that is accepted for now (see below).
+    let prompt = "";
+    let queryText = "";
+    const job = readJob(body.job, tool, long ? "long" : "short");
+
+    if (job) {
+      const refine = body.refine;
+      if (
+        refine && typeof refine.change === "string" &&
+        Object.hasOwn(REFINEMENTS, refine.change) && clip(refine.text, 9000)
+      ) {
+        prompt = buildRefinePrompt(job, refine.change, clip(refine.text, 9000));
+      } else {
+        const { data: profile } = await admin
+          .from("business_profiles")
+          .select("name, about, services, prices, contact")
+          .eq("user_id", userId)
+          .maybeSingle();
+        prompt = buildPrompt(job, profile ?? {});
+      }
+      queryText = job.userText;
+    } else if (typeof body.prompt === "string") {
+      // TODO: remove once old cached pages are gone (they send the whole prompt)
+      prompt = body.prompt;
+      queryText = String(body.query || "");
+    }
+
+    if (!prompt.trim() || prompt.length > 16000) {
+      return respond({ error: "Invalid request. Refresh the app and try again." }, 400);
+    }
     const cost = 1 + (long ? 1 : 0) + (body.research === true ? 1 : 0);
 
     requestId = crypto.randomUUID();
@@ -147,7 +267,7 @@ Deno.serve(async (req) => {
         year: "numeric",
         timeZone: "UTC",
       });
-      const query = `${String(body.query || prompt).slice(0, 370)} ${monthYear}`;
+      const query = `${(queryText || prompt).slice(0, 370)} ${monthYear}`;
       const searchResponse = await fetch("https://api.tavily.com/search", {
         method: "POST",
         signal: AbortSignal.timeout(15_000),
