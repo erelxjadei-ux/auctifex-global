@@ -49,7 +49,11 @@ async function call(action, data = {}) {
       try { sessionStorage.removeItem("auc_admin"); } catch {}
       throw new Locked(info.error);
     }
-    const failure = new Error(info.error || "Request failed. Check your connection.");
+    const hint = status === 404 ? "The function named Admin was not found. Check its name in Supabase."
+      : status === 401 || status === 403 ? "Supabase refused the request (" + status + "). Log out, log in again and retry."
+      : status >= 500 ? "The function crashed (" + status + "). Check its logs in Supabase."
+      : "Could not reach the function. Check your connection and the function name (" + (error.name || "error") + ").";
+    const failure = new Error(info.error || hint);
     failure.status = status;
     throw failure;
   }
