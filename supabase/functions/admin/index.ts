@@ -1,4 +1,4 @@
-// AUCTIFEX admin. Deploy as a function named "admin" with "Verify JWT" ON.
+// AUCTIFEX admin. Deploy as a function named "Admin" (the admin page calls it by that name) with "Verify JWT" ON.
 // Three checks guard everything: a valid login, a row in the admins table, and the admin password
 // (secret ADMIN_PASSCODE, at least 8 characters). The browser never holds a master key.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";

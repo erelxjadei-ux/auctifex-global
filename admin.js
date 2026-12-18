@@ -40,7 +40,7 @@ const message = (text, good) => h("p", { class: "message " + (good ? "success" :
 class Locked extends Error {}
 
 async function call(action, data = {}) {
-  const { data: result, error } = await sb.functions.invoke("admin", { body: { action, session, ...data } });
+  const { data: result, error } = await sb.functions.invoke("Admin", { body: { action, session, ...data } });
   if (error) {
     let info = {}, status = 0;
     try { status = error.context.status; info = await error.context.json(); } catch {}
