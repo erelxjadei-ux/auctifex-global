@@ -40,7 +40,7 @@ const message = (text, good) => h("p", { class: "message " + (good ? "success" :
 class Locked extends Error {}
 
 async function call(action, data = {}) {
-  const { data: result, error } = await sb.functions.invoke("Admin", { body: { action, session, ...data } });
+  const { data: result, error } = await sb.functions.invoke("hyper-worker", { body: { action, session, ...data } });
   if (error) {
     let info = {}, status = 0;
     try { status = error.context.status; info = await error.context.json(); } catch {}
@@ -49,7 +49,7 @@ async function call(action, data = {}) {
       try { sessionStorage.removeItem("auc_admin"); } catch {}
       throw new Locked(info.error);
     }
-    const hint = status === 404 ? "The function named Admin was not found. Check its name in Supabase."
+    const hint = status === 404 ? "The function hyper-worker was not found. Check its address in Supabase."
       : status === 401 || status === 403 ? "Supabase refused the request (" + status + "). Log out, log in again and retry."
       : status >= 500 ? "The function crashed (" + status + "). Check its logs in Supabase."
       : "Could not reach the function. Check your connection and the function name (" + (error.name || "error") + ").";
