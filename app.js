@@ -1,3 +1,4 @@
+/* © 2026 AUCTIFEX. All rights reserved. */
 const SUPABASE_URL = "https://cbveezxuiypsgfynifgb.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_xWJ62kVBKhk8nCb2gxvVfw_1pDdj076";
 
@@ -928,50 +929,6 @@ $("deleteAccountBtn").addEventListener("click", async () => {
 });
 
 // ---------- AI generation ----------
-function buildPrompt(job) {
-  const lengthRule = job.tool === "proposal"
-    ? (job.length === "long"
-      ? "Write a complete, detailed proposal of about 600 to 900 words with these sections: Introduction, Understanding the Client's Needs, Proposed Solution, Scope and Deliverables, Timeline (broken into stages), Investment and Payment Terms, Client Responsibilities, Why Work With Me, Next Steps. Explain how each part benefits the client. Do not just list the user's details back."
-      : "Write a concise proposal of about 200 to 300 words: introduction, proposed solution, deliverables, timeline, price and next step.")
-    : (job.length === "long"
-      ? "Write a full, in-depth result of about 400 to 700 words, unless the format has a lower limit. Develop each point with specific detail, a concrete example and a clear takeaway. For an X thread write 8 to 10 posts, each under 280 characters. Other X posts stay under 280 characters."
-      : "Keep it short: under 120 words. An X post or reply must be under 280 characters.");
-
-  const business = currentBusiness || {};
-  const about = [
-    ["Name", business.name], ["About", business.about], ["Services", business.services],
-    ["Prices", business.prices], ["Contact", business.contact]
-  ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n");
-
-  const signature = job.tool === "proposal"
-    ? `\n- For anything not supplied, such as payment terms, suggest it and mark it (suggested). Sign it as ${business.name || "[Your name]"}, never as AUCTIFEX GLOBAL.`
-    : "";
-
-  return `
-You are AUCTIFEX GLOBAL, a professional AI growth assistant.
-
-TOOL: ${job.toolName}
-TASK: ${job.task}
-${job.platform ? `SOCIAL MEDIA PLATFORM: ${job.platform}` : ""}
-
-USER INSTRUCTIONS:
-${job.userText}
-${about ? `\nUSER'S BUSINESS PROFILE (true facts about the writer; use only what is relevant):\n${about}` : ""}
-
-INSTRUCTIONS:
-- Produce a polished, useful and professional result.
-- Adapt the tone, structure and format to the selected task.
-- For social media, adapt the writing style to the selected platform.
-- Give ONE result only. No alternative options, introduction, explanation or extra tips.
-- ${lengthRule}${signature}
-- Do not invent facts about the user, their experience or their business.
-- Do not name players, venues, scores, dates, prices or statistics unless they appear in the user's instructions, business profile or search results provided below.
-- Use plain text with clear headings. No Markdown symbols such as **, ### or ---.
-- When the result has several parts (a thread, a series of posts or sections), give each part a short heading on its own line, then its text underneath, and leave a blank line between parts. For a thread the heading line is "Post 1", "Post 2" and so on, followed by a one-line title; the 280-character limit applies to the post text only.
-- Make the result ready for the user to review and edit.
-`;
-}
-
 function showResult(text, sources) {
   renderResult(text);
   showSources(sources);
@@ -990,9 +947,9 @@ document.querySelectorAll(".refine-btn").forEach(button => {
 
 let generating = false;
 
-// prompt is what the AI reads; job describes the request, for refining later
-// rootId is the first result when this is a rewrite of it
-async function runGeneration(job, prompt, research, rootId = null) {
+// The server writes the prompt; this only says what the user chose.
+// rootId is the first result when this is a change to it, and refine is { change, text }.
+async function runGeneration(job, research, rootId = null, refine = null) {
   if (generating) return;
   generating = true;
   const buttons = [$("generateBtn"), ...document.querySelectorAll(".refine-btn")];
@@ -1004,11 +961,17 @@ async function runGeneration(job, prompt, research, rootId = null) {
   try {
     const { data, error } = await supabaseClient.functions.invoke("Generate-", {
       body: {
-        prompt: prompt.slice(0, 12000),
+        job: {
+          tool: job.tool,
+          toolName: job.toolName,
+          platform: job.platform,
+          task: job.task,
+          userText: job.userText.slice(0, 5000)
+        },
         tool: job.tool,
         length: job.length,
         research,
-        query: job.userText.slice(0, 400),
+        refine: refine || undefined,
         refineOf: rootId || undefined
       }
     });
@@ -1071,14 +1034,8 @@ $("generatorForm").addEventListener("submit", event => {
     userText,
     length: answerLength()
   };
-  runGeneration(job, buildPrompt(job), $("researchToggle").checked);
+  runGeneration(job, $("researchToggle").checked);
 });
-
-const REFINEMENTS = {
-  shorter: "Make it clearly shorter, about half the length, keeping the key points.",
-  formal: "Make the tone more formal and professional.",
-  rewrite: "Rewrite it with fresh wording and a different opening, keeping the same facts."
-};
 
 document.querySelectorAll(".refine-btn").forEach(button => {
   button.addEventListener("click", () => {
@@ -1088,19 +1045,7 @@ document.querySelectorAll(".refine-btn").forEach(button => {
       ...lastResult.job,
       length: change === "shorter" ? "short" : lastResult.job.length
     };
-    const prompt = `
-You are AUCTIFEX GLOBAL, a professional writing editor.
-
-TASK THE TEXT WAS WRITTEN FOR: ${job.toolName}, ${job.task}
-
-CHANGE REQUESTED: ${REFINEMENTS[change]}
-
-Return only the revised text, in plain text with no Markdown symbols. Do not add new facts.
-
-TEXT:
-${resultRaw.slice(0, 9000)}
-`;
-    runGeneration(job, prompt, false, lastResult.rootId);
+    runGeneration(job, false, lastResult.rootId, { change, text: resultRaw.slice(0, 9000) });
   });
 });
 

@@ -1,3 +1,4 @@
+/* © 2026 AUCTIFEX. All rights reserved. */
 // Turning results into PDF, Word and Excel files, then saving or sharing them
 const LIBRARIES = {
   jspdf: "https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js",
