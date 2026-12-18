@@ -957,3 +957,7 @@ button:active { transform: scale(0.97); }
 .chat-bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-bubble.from-you { align-self: flex-end; background: var(--panel-light); }
 .chat-bubble.from-support { align-self: flex-start; background: #14201a; border-color: #2c4a38; }
+
+.announce-bar { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 10px 14px; background: #1b2a3a; color: #dbe9f7; border-bottom: 1px solid #2f4a66; font-size: 14px; }
+.announce-bar span { overflow-wrap: anywhere; white-space: pre-wrap; }
+.announce-bar button { background: none; border: 0; color: inherit; font-size: 16px; padding: 0 4px; }

@@ -113,7 +113,7 @@ let clientCache = [];
 let historyCache = [];
 let resultRaw = ""; // the plain text of the result, whatever is drawn on screen
 let reminderCache = [];
-const APP_VERSION = "19 Dec 2026, build 11";
+const APP_VERSION = "19 Dec 2026, build 12";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -1993,7 +1993,28 @@ async function initializeApp() {
 }
 
 initializeApp();
-if (supabaseClient) loadPrices();
+if (supabaseClient) { loadPrices(); loadAnnouncement(); }
+
+// A message from the admin, shown at the top until the person closes it
+async function loadAnnouncement() {
+  try {
+    const { data } = await supabaseClient.from("announcements").select("id, message")
+      .order("id", { ascending: false }).limit(1);
+    const note = data?.[0];
+    let seen = "";
+    try { seen = localStorage.getItem("auc_ann") || ""; } catch {}
+    $("announceBar").classList.toggle("hidden", !note || seen === String(note.id));
+    if (note) {
+      $("announceText").textContent = note.message;
+      $("announceBar").dataset.id = note.id;
+    }
+  } catch {}
+}
+$("announceClose").addEventListener("click", () => {
+  $("announceBar").classList.add("hidden");
+  try { localStorage.setItem("auc_ann", $("announceBar").dataset.id || ""); } catch {}
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && supabaseClient) loadAnnouncement(); });
 
 // Hidden door: tap the version line 7 times to open the admin sign-in (the server decides who gets in)
 let doorTaps = 0, doorTimer;

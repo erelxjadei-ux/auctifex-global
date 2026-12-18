@@ -122,45 +122,88 @@ Deno.serve(async (req) => {
       case "users": {
         const q = text(body.q, 100);
         const page = int(body.page ?? 0, 0, 1000, "Page");
-        const { data, error } = await db.rpc("admin_users", { p_q: q, p_limit: 30, p_offset: page * 30 });
+        const filter = ["all", "today", "active", "pro", "blocked"].includes(body.filter) ? body.filter : "all";
+        const { data, error } = await db.rpc("admin_users", { p_q: q, p_limit: 30, p_offset: page * 30, p_filter: filter });
         must(error, "Users");
         return done({ users: data });
       }
 
       case "user": {
         const id = userId();
-        const [profile, account, payments, usage, clients, history, messages, adminRow] = await Promise.all([
-          db.from("profiles").select("*").eq("id", id).maybeSingle(),
-          db.auth.admin.getUserById(id),
-          db.from("payments").select("tx_ref, product, amount, currency, credits, status, created_at")
+        const [account, payments, usage, clients, history, messages] = await Promise.all([
+          db.rpc("admin_user", { p_id: id }),
+          db.from("payments").select("tx_ref, product, amount, currency, credits, status, test, created_at")
             .eq("user_id", id).order("created_at", { ascending: false }).limit(20),
           db.from("usage").select("tool, cost, source, status, created_at")
             .eq("user_id", id).order("created_at", { ascending: false }).limit(20),
           db.from("clients").select("id", { count: "exact", head: true }).eq("user_id", id),
           db.from("saved_results").select("id", { count: "exact", head: true }).eq("user_id", id),
           db.from("support_messages").select("id", { count: "exact", head: true }).eq("user_id", id),
-          db.from("admins").select("user_id").eq("user_id", id).maybeSingle(),
         ]);
-        if (!profile.data || !account.data?.user) throw new Refused("No such user.", 404);
+        must(account.error, "User");
+        if (!account.data) throw new Refused("No such user.", 404);
         return done({
-          user: {
-            id,
-            email: account.data.user.email,
-            created_at: account.data.user.created_at,
-            last_sign_in_at: account.data.user.last_sign_in_at,
-            credits_remaining: profile.data.credits_remaining,
-            is_pro: profile.data.is_pro,
-            pro: profile.data.pro ?? {},
-            blocked: Boolean(profile.data.blocked),
-            blocked_reason: profile.data.blocked_reason ?? "",
-            is_admin: Boolean(adminRow.data),
-            clients: clients.count ?? 0,
-            history: history.count ?? 0,
-            messages: messages.count ?? 0,
-          },
+          user: { ...account.data, clients: clients.count ?? 0, history: history.count ?? 0, messages: messages.count ?? 0 },
           payments: payments.data ?? [],
           usage: usage.data ?? [],
         });
+      }
+
+      // Edit several fields at once, like a table editor. Only the fields sent are changed.
+      case "user_update": {
+        const id = userId();
+        const f = body.fields && typeof body.fields === "object" ? body.fields : {};
+        const { data: current, error: readError } = await db.from("profiles")
+          .select("credits_remaining, is_pro, pro, blocked, blocked_reason").eq("id", id).maybeSingle();
+        must(readError, "User");
+        if (!current) throw new Refused("This user has no profile row to edit.", 404);
+        const patch: Record<string, unknown> = {};
+        if ("credits_remaining" in f) patch.credits_remaining = int(f.credits_remaining, 0, 1_000_000, "Credits");
+        if ("is_pro" in f) patch.is_pro = f.is_pro === true;
+        if ("blocked" in f) {
+          const { data: other } = await db.from("admins").select("user_id").eq("user_id", id).maybeSingle();
+          if (other && f.blocked === true) throw new Refused("An admin account cannot be blocked here.");
+          patch.blocked = f.blocked === true;
+          patch.blocked_reason = patch.blocked ? text(f.blocked_reason, 200) : null;
+        } else if ("blocked_reason" in f) {
+          patch.blocked_reason = text(f.blocked_reason, 200);
+        }
+        if ("pro" in f) {
+          if (!f.pro || typeof f.pro !== "object") throw new Refused("Bad plans.");
+          const next: Record<string, unknown> = { ...(current.pro ?? {}) };
+          for (const [plan, value] of Object.entries(f.pro as Record<string, unknown>)) {
+            if (!PLANS.includes(plan)) throw new Refused("Unknown plan.");
+            if (value === null) { delete next[plan]; continue; }
+            const v = value as { until?: unknown; credits?: unknown };
+            const when = typeof v.until === "string" ? Date.parse(v.until) : NaN;
+            const now = Date.now();
+            if (!Number.isFinite(when) || when < now - 366 * 86400_000 || when > now + 3650 * 86400_000) {
+              throw new Refused("Plan end date must be within the last year and the next 10 years.");
+            }
+            next[plan] = { until: new Date(when).toISOString(), credits: int(v.credits, 0, 100_000, "Plan credits") };
+          }
+          patch.pro = next;
+        }
+        if (!Object.keys(patch).length) throw new Refused("Nothing to change.");
+        const { error } = await db.from("profiles").update(patch).eq("id", id);
+        must(error, "Save");
+        const before: Record<string, unknown> = {};
+        for (const key of Object.keys(patch)) before[key] = (current as Record<string, unknown>)[key];
+        await audit("user_update", id, { before, after: patch, reason: text(body.reason, 200) });
+        return done();
+      }
+
+      case "delete_user": {
+        const id = userId();
+        const { data: account } = await db.rpc("admin_user", { p_id: id });
+        if (!account) throw new Refused("No such user.", 404);
+        if (text(body.confirm, 200).toLowerCase() !== String(account.email).toLowerCase()) {
+          throw new Refused("The email you typed does not match.");
+        }
+        const { error } = await db.rpc("admin_delete_user", { p_id: id });
+        must(error, "Delete user");
+        await audit("delete_user", id, { email: account.email });
+        return done();
       }
 
       case "credits": {
@@ -217,7 +260,7 @@ Deno.serve(async (req) => {
       }
 
       case "payments": {
-        const status = ["all", "pending", "paid"].includes(body.status) ? body.status : "all";
+        const status = ["all", "pending", "paid", "test"].includes(body.status) ? body.status : "all";
         const { data, error } = await db.rpc("admin_payments", { p_status: status, p_limit: 100 });
         must(error, "Payments");
         return done({ payments: data });
@@ -252,6 +295,70 @@ Deno.serve(async (req) => {
         return done({ result: "paid" });
       }
 
+      // Test payments: count first, then mark, then delete only the marked ones
+      case "payments_mark": {
+        const when = typeof body.before === "string" ? Date.parse(body.before) : NaN;
+        if (!Number.isFinite(when) || when > Date.now() + 60_000) throw new Refused("Pick a date and time that is not in the future.");
+        const apply = body.apply === true;
+        const { data, error } = await db.rpc("admin_mark_test_payments", { p_before: new Date(when).toISOString(), p_apply: apply });
+        must(error, "Mark payments");
+        if (apply) await audit("payments_mark_test", null, { before: new Date(when).toISOString(), ...data });
+        return done({ result: data, applied: apply });
+      }
+
+      case "payment_test": {
+        const txRef = text(body.tx_ref, 80);
+        if (!/^auc-[0-9a-f-]{36}$/i.test(txRef)) throw new Refused("Bad payment reference.");
+        const { error } = await db.from("payments").update({ test: body.test === true }).eq("tx_ref", txRef);
+        must(error, "Update payment");
+        await audit(body.test === true ? "payment_mark_test" : "payment_unmark_test", txRef);
+        return done();
+      }
+
+      case "payments_delete_test": {
+        if (body.confirm !== "DELETE") throw new Refused('Type DELETE to confirm.');
+        const { data, error } = await db.rpc("admin_delete_test_payments");
+        must(error, "Delete test payments");
+        await audit("payments_delete_test", null, { deleted: data });
+        return done({ deleted: data });
+      }
+
+      case "daily": {
+        const { data, error } = await db.rpc("admin_daily", { p_days: 14 });
+        must(error, "Chart");
+        return done({ days: data });
+      }
+
+      case "activity": {
+        const { data, error } = await db.rpc("admin_activity", { p_limit: 100 });
+        must(error, "Activity");
+        return done({ activity: data });
+      }
+
+      case "announcements": {
+        const { data, error } = await db.from("announcements").select("id, message, active, created_at")
+          .order("created_at", { ascending: false }).limit(10);
+        must(error, "Announcements");
+        return done({ announcements: data });
+      }
+
+      case "announce": {
+        const message = text(body.text, 300);
+        if (!message) throw new Refused("Write the announcement first.");
+        await db.from("announcements").update({ active: false }).eq("active", true);
+        const { error } = await db.from("announcements").insert({ message, active: true });
+        must(error, "Announce");
+        await audit("announce", null, { message });
+        return done();
+      }
+
+      case "announce_clear": {
+        const { error } = await db.from("announcements").update({ active: false }).eq("active", true);
+        must(error, "Clear announcement");
+        await audit("announce_clear", null);
+        return done();
+      }
+
       case "prices": {
         const { data, error } = await db.from("prices").select("key, ngn, usd, updated_at").order("key");
         must(error, "Prices");
@@ -283,8 +390,8 @@ Deno.serve(async (req) => {
           .eq("user_id", id).order("created_at", { ascending: true }).limit(200);
         must(error, "Messages");
         await db.from("support_messages").update({ read: true }).eq("user_id", id).eq("sender", "user").eq("read", false);
-        const { data: account } = await db.auth.admin.getUserById(id);
-        return done({ messages: data, email: account?.user?.email ?? "" });
+        const { data: account } = await db.rpc("admin_user", { p_id: id });
+        return done({ messages: data, email: account?.email ?? "" });
       }
 
       case "reply": {
