@@ -118,8 +118,21 @@ Deno.serve(async (req) => {
 
     if (body.action === "checkout") {
       const currency: Currency = body.currency === "USD" ? "USD" : "NGN";
+
+      const { data: account } = await admin.from("profiles").select("blocked").eq("id", user.id).maybeSingle();
+      if (account?.blocked) return respond({ error: "This account is blocked. Contact support." }, 403);
+
+      // Prices set in the admin area win; the numbers at the top of this file are the fallback
+      const live: Record<string, number> = {};
+      const { data: priceRows } = await admin.from("prices").select("key, ngn, usd");
+      for (const row of priceRows ?? []) {
+        const value = Number(currency === "USD" ? row.usd : row.ngn);
+        if (Number.isFinite(value) && value > 0) live[row.key] = value;
+      }
+      const creditPrice = live.credit ?? CREDIT_PRICE[currency];
+
       let product = Object.hasOwn(PRODUCTS, body.product)
-        ? { amount: PRODUCTS[body.product][currency], credits: PRODUCTS[body.product].credits }
+        ? { amount: live[body.product] ?? PRODUCTS[body.product][currency], credits: PRODUCTS[body.product].credits }
         : null;
       if (body.product === "custom") {
         const credits = body.credits;
@@ -127,7 +140,7 @@ Deno.serve(async (req) => {
         if (!Number.isInteger(credits) || credits < min || credits > CUSTOM_MAX) {
           return respond({ error: `Choose ${min} to ${CUSTOM_MAX} credits.` }, 400);
         }
-        const amount = Math.round(credits * CREDIT_PRICE[currency] * 100) / 100;
+        const amount = Math.round(credits * creditPrice * 100) / 100;
         product = { amount, credits };
       }
       if (!product) return respond({ error: "Unknown item." }, 400);

@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -455,6 +455,18 @@
     <details class="faq"><summary>How do I delete my account?</summary>
       <p>Open the menu, then Account &amp; settings, and use Delete account at the bottom.</p></details>
 
+    <h3>Message us</h3>
+    <div id="supportGuest" class="hidden"><p class="welcome-description">Log in to message us here and see our replies.</p></div>
+    <div id="supportChat" class="hidden">
+      <div id="supportThread" class="chat-thread" aria-live="polite"></div>
+      <form id="supportForm">
+        <label for="supportText">Your message</label>
+        <textarea id="supportText" rows="3" maxlength="2000" placeholder="Tell us what you need help with. Never send passwords or card details." required></textarea>
+        <button id="supportSend" class="primary-btn" type="submit">Send message</button>
+      </form>
+      <p id="supportMessage" class="message" aria-live="polite"></p>
+    </div>
+
     <h3>Contact us</h3>
     <p class="welcome-description">The buttons below add your account email, app version and device to the message so we can help faster.</p>
     <p><a id="supportMail" class="text-link" href="mailto:erelxjadei@gmail.com">Email support</a></p>
@@ -483,6 +495,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

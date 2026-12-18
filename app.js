@@ -113,7 +113,7 @@ let clientCache = [];
 let historyCache = [];
 let resultRaw = ""; // the plain text of the result, whatever is drawn on screen
 let reminderCache = [];
-const APP_VERSION = "18 Dec 2026, build 10";
+const APP_VERSION = "19 Dec 2026, build 11";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -538,6 +538,22 @@ const PRICES = {
   NGN: { sign: "₦", pack100: 4200, social: 5600, bio: 5600, proposal: 5600, clients: 5600, all: 16800, credit: 42, min: 20 },
   USD: { sign: "$", pack100: 3, social: 4, bio: 4, proposal: 4, clients: 4, all: 12, credit: 0.03, min: 50 }
 };
+
+// Prices set in the admin area. The built-in numbers above stay as the fallback.
+async function loadPrices() {
+  try {
+    const { data } = await supabaseClient.from("prices").select("key, ngn, usd");
+    for (const row of data || []) {
+      const ngn = Number(row.ngn), usd = Number(row.usd);
+      if (!(ngn > 0) || !(usd > 0)) continue;
+      if (row.key === "credit") { PRICES.NGN.credit = ngn; PRICES.USD.credit = usd; }
+      else if (row.key in PRICES.NGN && row.key !== "sign" && row.key !== "min") {
+        PRICES.NGN[row.key] = ngn; PRICES.USD[row.key] = usd;
+      }
+    }
+    drawPrices();
+  } catch {}
+}
 
 function savedCurrency() {
   try {
@@ -1867,7 +1883,57 @@ function diagnostics() {
   ].join("\n");
 }
 
+// Messages to and from the support team (the admin replies from the admin area)
+async function loadSupportThread() {
+  const signedIn = Boolean(currentUser);
+  $("supportChat").classList.toggle("hidden", !signedIn);
+  $("supportGuest").classList.toggle("hidden", signedIn);
+  if (!signedIn) return;
+  const { data, error } = await supabaseClient.from("support_messages")
+    .select("sender, body, created_at").order("created_at", { ascending: true }).limit(100);
+  if (error) return;
+  const list = $("supportThread");
+  list.replaceChildren();
+  if (!data.length) {
+    const none = document.createElement("p");
+    none.className = "welcome-description";
+    none.textContent = "No messages yet.";
+    list.append(none);
+  }
+  for (const message of data) {
+    const bubble = document.createElement("div");
+    bubble.className = "chat-bubble " + (message.sender === "admin" ? "from-support" : "from-you");
+    const who = document.createElement("strong");
+    who.textContent = (message.sender === "admin" ? "AUCTIFEX support" : "You") + " · " +
+      new Date(message.created_at).toLocaleString();
+    const text = document.createElement("p");
+    text.textContent = message.body;
+    bubble.append(who, text);
+    list.append(bubble);
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+$("supportForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const body = $("supportText").value.trim();
+  if (!body) return;
+  $("supportSend").disabled = true;
+  const { error } = await supabaseClient.from("support_messages").insert({ body });
+  $("supportSend").disabled = false;
+  if (error) {
+    showMessage($("supportMessage"), error.message?.includes("SUPPORT_LIMIT")
+      ? "You have sent a lot of messages. Please wait a little before sending more."
+      : "Could not send. Check your connection and try again.");
+    return;
+  }
+  $("supportText").value = "";
+  showMessage($("supportMessage"), "Sent. We will reply here.", "success");
+  loadSupportThread();
+});
+
 function fillSupport() {
+  loadSupportThread();
   const mail = (subject, intro) =>
     `mailto:erelxjadei@gmail.com?subject=${encodeURIComponent(subject)}&body=` +
     encodeURIComponent(`${intro}\n\n\n--- Details (please keep) ---\n${diagnostics()}`);
@@ -1927,6 +1993,19 @@ async function initializeApp() {
 }
 
 initializeApp();
+if (supabaseClient) loadPrices();
+
+// Hidden door: tap the version line 7 times to open the admin sign-in (the server decides who gets in)
+let doorTaps = 0, doorTimer;
+$("appInfo").addEventListener("click", () => {
+  doorTaps++;
+  clearTimeout(doorTimer);
+  doorTimer = setTimeout(() => { doorTaps = 0; }, 2500);
+  if (doorTaps >= 7) {
+    doorTaps = 0;
+    window.location.href = "admin.html";
+  }
+});
 
 
 // ---------- App feel: offline notice, install button, offline copy ----------

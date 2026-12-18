@@ -949,3 +949,11 @@ button:active { transform: scale(0.97); }
   .page-in, .splash img { animation: none; }
   button:active { transform: none; }
 }
+
+/* Support chat */
+.chat-thread { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.chat-bubble { padding: 8px 12px; border-radius: 12px; border: 1px solid var(--border); max-width: 90%; }
+.chat-bubble strong { display: block; font-size: 11px; color: var(--muted); font-weight: normal; }
+.chat-bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-bubble.from-you { align-self: flex-end; background: var(--panel-light); }
+.chat-bubble.from-support { align-self: flex-start; background: #14201a; border-color: #2c4a38; }

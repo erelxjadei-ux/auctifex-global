@@ -178,6 +178,12 @@ Deno.serve(async (req) => {
       },
     });
 
+    // A blocked account (set in the admin area) cannot generate
+    const { data: account } = await admin.from("profiles").select("blocked").eq("id", userId).maybeSingle();
+    if (account?.blocked) {
+      return respond({ error: "This account is blocked. Contact support." }, 403);
+    }
+
     const body = await req.json();
 
     // The server decides the cost: 1, plus 1 for long, plus 1 for research
