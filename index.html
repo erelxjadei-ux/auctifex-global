@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=18">
+  <link rel="stylesheet" href="style.css?v=19">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -437,7 +437,7 @@
     <button type="button" class="text-link back-btn">← Back</button>
     <h2>My accounts</h2>
     <p id="accountsLock" class="welcome-description hidden">Linked accounts come with Social Media Pro and All-tools Pro. <button type="button" id="accountsUpgrade" class="text-link">See plans</button></p>
-    <p class="welcome-description">Add the pages you post from, one at a time. Post then opens your own page in one tap. We never ask for passwords.</p>
+    <p class="welcome-description">Add the pages you post from, one at a time. You can add more than one on the same platform. Post then opens your own page in one tap. We never ask for passwords.</p>
     <div id="linksList"></div>
     <h3>Add an account</h3>
     <form id="linksForm">
@@ -452,9 +452,10 @@
       </select>
       <label for="linkHandle">Your name on it</label>
       <input id="linkHandle" maxlength="120" placeholder="@yourname" autocapitalize="none" autocomplete="off" required>
-      <button class="primary-btn" type="submit">Add account</button>
+      <button class="primary-btn" type="submit" id="linkSubmit">Add account</button>
+      <button type="button" id="linkCancel" class="text-link hidden">Cancel change</button>
     </form>
-    <p class="welcome-description">One account for each platform. Adding it again replaces the old one.</p>
+    <p class="welcome-description">Add as many as you need, up to 5 on each platform.</p>
     <p id="linksMessage" class="message" aria-live="polite"></p>
   </section>
 
@@ -610,6 +611,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=18"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>

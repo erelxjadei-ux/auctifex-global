@@ -113,7 +113,8 @@ let clientCache = [];
 let historyCache = [];
 let resultRaw = ""; // the plain text of the result, whatever is drawn on screen
 let reminderCache = [];
-let linksCache = {};
+let linksCache = []; // every linked account: { id, platform, handle }
+let editingLink = null;
 let editingId = null;
 const APP_VERSION = "19 Dec 2026, build 14";
 let pendingLogin = null; // where to return after logging in
@@ -427,7 +428,8 @@ function clearUserData() {
   reminderCache = [];
   dashWeek = [];
   dashClients = null;
-  linksCache = {};
+  linksCache = [];
+  editingLink = null;
   editingId = null;
   pushReminders();
   $("resultSources").innerHTML = "";
@@ -1679,65 +1681,71 @@ async function copyText(text) {
   }
 }
 
+const handlesFor = platform => linksCache.filter(row => row.platform === platform).map(row => row.handle);
+
 async function loadLinks() {
   if (!supabaseClient || !currentUser) return;
   try {
-    const { data, error } = await supabaseClient.from("social_links").select("platform, handle");
+    const { data, error } = await supabaseClient.from("social_links").select("id, platform, handle");
     if (error) throw error;
-    linksCache = {};
-    data.forEach(row => { if (PLATFORMS[row.platform]) linksCache[row.platform] = row.handle; });
+    const order = Object.keys(PLATFORMS);
+    linksCache = data.filter(row => PLATFORMS[row.platform])
+      .sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform) || a.handle.localeCompare(b.handle));
     fillLinks();
   } catch (error) {
     console.error("Links error:", error);
   }
 }
 
+function resetLinkForm() {
+  editingLink = null;
+  $("linkHandle").value = "";
+  $("linkSubmit").textContent = "Add account";
+  $("linkCancel").classList.add("hidden");
+}
+
 function fillLinks() {
   const list = $("linksList");
   list.innerHTML = "";
-  const keys = Object.keys(PLATFORMS).filter(key => linksCache[key]);
-  if (!keys.length) {
+  if (!linksCache.length) {
     const empty = document.createElement("p");
     empty.className = "welcome-description";
     empty.textContent = "No accounts added yet.";
     list.appendChild(empty);
     return;
   }
-  keys.forEach(key => {
+  linksCache.forEach(row => {
     const card = document.createElement("article");
     card.className = "client-card";
     const title = document.createElement("h4");
-    title.textContent = platformName(key);
-    const handle = document.createElement("p");
-    handle.textContent = "@" + linksCache[key];
+    title.textContent = `${platformName(row.platform)} · @${row.handle}`;
     const actions = document.createElement("div");
     actions.className = "chip-row";
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "secondary-btn";
-    open.textContent = "Open page";
-    open.addEventListener("click", () => openLink(PLATFORMS[key].page(linksCache[key])));
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.className = "secondary-btn";
-    edit.textContent = "Change";
-    edit.addEventListener("click", () => {
-      $("linkPlatform").value = key;
-      $("linkHandle").value = "@" + linksCache[key];
+    const button = (label, className, run) => {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = className;
+      element.textContent = label;
+      element.addEventListener("click", run);
+      actions.appendChild(element);
+    };
+    button("Open page", "secondary-btn", () => openLink(PLATFORMS[row.platform].page(row.handle)));
+    button("Change", "secondary-btn", () => {
+      editingLink = row.id;
+      $("linkPlatform").value = row.platform;
+      $("linkHandle").value = "@" + row.handle;
+      $("linkSubmit").textContent = "Save change";
+      $("linkCancel").classList.remove("hidden");
       $("linkHandle").focus();
     });
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "delete-client";
-    remove.textContent = "Remove";
-    remove.addEventListener("click", async () => {
-      const { error } = await supabaseClient.from("social_links").delete().eq("platform", key);
+    button("Remove", "delete-client", async () => {
+      const { error } = await supabaseClient.from("social_links").delete().eq("id", row.id);
       if (error) return showMessage($("linksMessage"), "Could not remove it. Try again.");
-      showMessage($("linksMessage"), `${platformName(key)} removed.`, "success");
+      if (editingLink === row.id) resetLinkForm();
+      showMessage($("linksMessage"), `${platformName(row.platform)} @${row.handle} removed.`, "success");
       loadLinks();
     });
-    actions.append(open, edit, remove);
-    card.append(title, handle, actions);
+    card.append(title, actions);
     list.appendChild(card);
   });
 }
@@ -1746,8 +1754,9 @@ $("linkPlatform").addEventListener("change", () => {
   $("linkHandle").placeholder = $("linkPlatform").value === "linkedin" ? "linkedin.com/in/yourname"
     : $("linkPlatform").value === "facebook" ? "facebook.com/yourpage" : "@yourname";
 });
+$("linkCancel").addEventListener("click", resetLinkForm);
 
-// One account is added or changed at a time
+// Add an account, or save a change to one. A platform can hold several (up to 5).
 $("linksForm").addEventListener("submit", async event => {
   event.preventDefault();
   if (!requireLogin("Log in to add your accounts.", "accounts")) return;
@@ -1761,17 +1770,21 @@ $("linksForm").addEventListener("submit", async event => {
     showMessage($("linksMessage"), `That ${platformName(platform)} name looks wrong. Use just your name, like @yourname.`);
     return;
   }
-  const { error } = await supabaseClient.from("social_links")
-    .upsert({ user_id: currentUser.id, platform, handle }, { onConflict: "user_id,platform" });
+  const changing = editingLink;
+  const { error } = changing
+    ? await supabaseClient.from("social_links").update({ platform, handle }).eq("id", changing)
+    : await supabaseClient.from("social_links").insert({ platform, handle });
   if (error) {
     console.error("Links save error:", error);
-    showMessage($("linksMessage"), error.message?.includes("LINK_PRO")
-      ? "Linked accounts come with Social Media Pro or All-tools Pro."
+    showMessage($("linksMessage"),
+      error.message?.includes("LINK_PRO") ? "Linked accounts come with Social Media Pro or All-tools Pro."
+      : error.message?.includes("LINK_LIMIT") ? "You can add up to 5 accounts on each platform."
+      : error.code === "23505" || error.message?.includes("duplicate") ? `@${handle} is already on your ${platformName(platform)} list.`
       : "Could not save. Try again.");
     return;
   }
-  $("linkHandle").value = "";
-  showMessage($("linksMessage"), `${platformName(platform)} account saved.`, "success");
+  resetLinkForm();
+  showMessage($("linksMessage"), `${platformName(platform)} @${handle} ${changing ? "updated" : "added"}.`, "success");
   loadLinks();
 });
 
@@ -1799,11 +1812,10 @@ function showPost({ id = null, title = "", text = "", platform = "" }) {
     wrap.appendChild(button);
   };
 
-  const openPlatform = async key => {
+  const openPlatform = async (key, handle) => {
     const info = PLATFORMS[key];
     const copied = text ? await copyText(text) : false;
     toast(copied ? "Copied. Paste it into your post." : "Copy failed. Select the text and copy it.");
-    const handle = linksCache[key];
     const url = info.compose && text ? info.compose(text) : handle ? info.page(handle) : info.home;
     openLink(url);
   };
@@ -1811,9 +1823,15 @@ function showPost({ id = null, title = "", text = "", platform = "" }) {
   if (text) add("Copy text", "secondary-btn", async () => toast(await copyText(text) ? "Copied." : "Copy failed."));
   const keys = platform ? [platform] : Object.keys(PLATFORMS);
   keys.forEach(key => {
-    const handle = linksCache[key];
-    add(`Copy and open ${platformName(key)}${handle ? " (@" + handle + ")" : ""}`,
-      platform ? "primary-btn" : "secondary-btn", () => openPlatform(key));
+    const style = platform ? "primary-btn" : "secondary-btn";
+    const handles = handlesFor(key);
+    if (PLATFORMS[key].compose || !handles.length) {
+      // The app's own post box is used, or there is no page to open
+      add(`Copy and open ${platformName(key)}`, style, () => openPlatform(key, handles[0]));
+    } else {
+      // One button for each of your pages on this platform
+      handles.forEach(handle => add(`Copy and open ${platformName(key)} (@${handle})`, style, () => openPlatform(key, handle)));
+    }
   });
   $("postDone").classList.toggle("hidden", !id);
   openOverlay("postSheet");
