@@ -113,7 +113,9 @@ let clientCache = [];
 let historyCache = [];
 let resultRaw = ""; // the plain text of the result, whatever is drawn on screen
 let reminderCache = [];
-const APP_VERSION = "19 Dec 2026, build 12";
+let linksCache = {};
+let editingId = null;
+const APP_VERSION = "19 Dec 2026, build 13";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -181,7 +183,7 @@ function showView(view) {
   if (view === "business") fillBusinessForm();
   if (view === "plans") updateAccountDisplay();
   if (view === "settings") fillSettings();
-  if (view === "reminders") loadReminders();
+  if (view === "reminders") { loadReminders(); loadLinks(); }
   if (view === "support") fillSupport();
   if (view === "home" && activeTool === "clients") renderClients();
 }
@@ -194,7 +196,7 @@ function go(view) {
 }
 
 // Menu and pop-up sheets also take one Back press to close
-const OVERLAYS = ["menuOverlay", "sheet", "balances"];
+const OVERLAYS = ["menuOverlay", "sheet", "balances", "postSheet"];
 let quietPop = false;
 function openOverlay(id) {
   if ($(id).classList.contains("hidden")) {
@@ -421,6 +423,8 @@ function clearUserData() {
   $("resultText").textContent = "";
   resultRaw = "";
   reminderCache = [];
+  linksCache = {};
+  editingId = null;
   pushReminders();
   $("resultSources").innerHTML = "";
   $("resultArea").classList.add("hidden");
@@ -437,7 +441,7 @@ function clearUserData() {
 async function signedIn(user) {
   currentUser = user;
   updateAccountDisplay();
-  await Promise.all([loadProfile(), loadBusiness(), loadReminders()]);
+  await Promise.all([loadProfile(), loadBusiness(), loadReminders(), loadLinks()]);
 }
 
 // ---------- Keeping web and app in step ----------
@@ -1592,7 +1596,211 @@ const setSections = open =>
 $("expandAll").addEventListener("click", () => setSections(true));
 $("collapseAll").addEventListener("click", () => setSections(false));
 
-// ---------- Post reminders ----------
+// ---------- Platforms, linked accounts and the Post screen ----------
+const PLATFORMS = {
+  x: {
+    name: "X", home: "https://x.com/", page: h => `https://x.com/${h}`,
+    compose: t => (t.length <= 280 ? `https://x.com/intent/post?text=${encodeURIComponent(t)}` : "https://x.com/compose/post"),
+    hint: "Longer than 280 characters? X Premium is needed for that, or split it into a thread."
+  },
+  linkedin: {
+    name: "LinkedIn", home: "https://www.linkedin.com/feed/", page: h => `https://www.linkedin.com/in/${h}/`,
+    compose: t => (t.length <= 1500 ? `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(t)}` : "https://www.linkedin.com/feed/?shareActive=true"),
+    hint: "If LinkedIn opens with an empty box, paste your text."
+  },
+  instagram: {
+    name: "Instagram", home: "https://www.instagram.com/", page: h => `https://www.instagram.com/${h}/`,
+    hint: "Instagram needs a picture or video. Add your media in the app, then paste this as the caption."
+  },
+  facebook: {
+    name: "Facebook", home: "https://www.facebook.com/", page: h => `https://www.facebook.com/${h}`,
+    hint: "Facebook does not fill in text for you, so paste it into a new post."
+  },
+  tiktok: {
+    name: "TikTok", home: "https://www.tiktok.com/", page: h => `https://www.tiktok.com/@${h}`,
+    hint: "TikTok needs a video. Add your video in the app, then paste this as the caption."
+  },
+  threads: {
+    name: "Threads", home: "https://www.threads.net/", page: h => `https://www.threads.net/@${h}`,
+    compose: t => (t.length <= 500 ? `https://www.threads.net/intent/post?text=${encodeURIComponent(t)}` : "https://www.threads.net/"),
+    hint: "If Threads opens with an empty box, paste your text."
+  }
+};
+const platformName = key => PLATFORMS[key]?.name || "";
+
+// Turns "@name", "name" or a full page address into just the handle
+function cleanHandle(platform, raw) {
+  let value = String(raw || "").trim();
+  if (!value) return "";
+  const fromAddress = value.match(/^(?:https?:\/\/)?(?:www\.|m\.)?[a-z]+\.[a-z]+\/(?:in\/|company\/|@|pages\/)?([A-Za-z0-9._-]+)/i);
+  if (fromAddress && /\//.test(value)) value = fromAddress[1];
+  value = value.replace(/^@+/, "").replace(/\/+$/, "");
+  return /^[A-Za-z0-9._-]{1,60}$/.test(value) ? value : null;
+}
+
+function openLink(url) {
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.target = "_blank";
+  anchor.rel = "noopener";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    try {
+      const box = document.createElement("textarea");
+      box.value = text;
+      box.style.position = "fixed";
+      box.style.opacity = "0";
+      document.body.appendChild(box);
+      box.select();
+      const ok = document.execCommand("copy");
+      box.remove();
+      return ok;
+    } catch { return false; }
+  }
+}
+
+async function loadLinks() {
+  if (!supabaseClient || !currentUser) return;
+  try {
+    const { data, error } = await supabaseClient.from("social_links").select("platform, handle");
+    if (error) throw error;
+    linksCache = {};
+    data.forEach(row => { if (PLATFORMS[row.platform]) linksCache[row.platform] = row.handle; });
+    fillLinks();
+  } catch (error) {
+    console.error("Links error:", error);
+  }
+}
+
+function fillLinks() {
+  $("linksForm").querySelectorAll("input[data-platform]").forEach(input => {
+    input.value = linksCache[input.dataset.platform] ? "@" + linksCache[input.dataset.platform] : "";
+  });
+}
+
+$("linksForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!requireLogin("Log in to link your accounts.", "reminders")) return;
+  if (!hasPostPro()) {
+    showMessage($("linksMessage"), "Linked accounts come with Social Media Pro or All-tools Pro.");
+    return;
+  }
+  const keep = [], drop = [];
+  for (const input of $("linksForm").querySelectorAll("input[data-platform]")) {
+    const platform = input.dataset.platform;
+    const handle = cleanHandle(platform, input.value);
+    if (handle === null) {
+      showMessage($("linksMessage"), `The ${platformName(platform)} name looks wrong. Use just your name, like @yourname.`);
+      return;
+    }
+    if (handle) keep.push({ user_id: currentUser.id, platform, handle });
+    else drop.push(platform);
+  }
+  try {
+    if (keep.length) {
+      const { error } = await supabaseClient.from("social_links").upsert(keep, { onConflict: "user_id,platform" });
+      if (error) throw error;
+    }
+    if (drop.length) {
+      const { error } = await supabaseClient.from("social_links").delete().in("platform", drop);
+      if (error) throw error;
+    }
+    showMessage($("linksMessage"), "Saved.", "success");
+    loadLinks();
+  } catch (error) {
+    console.error("Links save error:", error);
+    showMessage($("linksMessage"), error.message?.includes("LINK_PRO")
+      ? "Linked accounts come with Social Media Pro or All-tools Pro."
+      : "Could not save. Try again.");
+  }
+});
+
+// The Post screen: copy the text, then jump into the app
+let postItem = null;
+function showPost({ id = null, title = "", text = "", platform = "" }) {
+  postItem = { id, text, platform };
+  $("postTitle").textContent = platform ? `Post to ${platformName(platform)}` : "Post your text";
+  $("postText").textContent = text || "(No text saved. Open the app and write your post.)";
+  $("postHint").textContent = platform
+    ? (PLATFORMS[platform].hint || "Your text is copied. Paste it into a new post.")
+    : "Pick where to post. Your text is copied first, so just paste it if the box opens empty.";
+  const wrap = $("postButtons");
+  wrap.innerHTML = "";
+  const add = (label, className, run) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener("click", run);
+    wrap.appendChild(button);
+  };
+
+  const openPlatform = async key => {
+    const info = PLATFORMS[key];
+    const copied = text ? await copyText(text) : false;
+    toast(copied ? "Copied. Paste it into your post." : "Copy failed. Select the text and copy it.");
+    const handle = linksCache[key];
+    const url = info.compose && text ? info.compose(text) : handle ? info.page(handle) : info.home;
+    openLink(url);
+  };
+
+  if (text) add("Copy text", "secondary-btn", async () => toast(await copyText(text) ? "Copied." : "Copy failed."));
+  const keys = platform ? [platform] : Object.keys(PLATFORMS);
+  keys.forEach(key => {
+    const handle = linksCache[key];
+    add(`Copy and open ${platformName(key)}${handle ? " (@" + handle + ")" : ""}`,
+      platform ? "primary-btn" : "secondary-btn", () => openPlatform(key));
+  });
+  $("postDone").classList.toggle("hidden", !id);
+  openOverlay("postSheet");
+}
+
+$("postClose").addEventListener("click", () => closeOverlay("postSheet"));
+$("postSheet").addEventListener("click", event => {
+  if (event.target === $("postSheet")) closeOverlay("postSheet");
+});
+$("postDone").addEventListener("click", async () => {
+  if (postItem?.id) await supabaseClient.from("reminders").update({ done: true }).eq("id", postItem.id);
+  closeOverlay("postSheet");
+  loadReminders();
+});
+
+$("postNowBtn").addEventListener("click", () => {
+  if (!requireLogin("Log in to post.", "home")) return;
+  if (!hasPostPro()) {
+    toast("The Post button comes with Social Media Pro or All-tools Pro.");
+    go("plans");
+    return;
+  }
+  showPost({ text: resultRaw.slice(0, 3000) });
+});
+
+// When the time comes (or you tap the alert), the Post screen opens once
+function openedPosts() {
+  try { return new Set(JSON.parse(localStorage.getItem("auc_opened") || "[]")); }
+  catch { return new Set(); }
+}
+function maybeOpenDue() {
+  if (!currentUser || !hasPostPro() || document.visibilityState !== "visible") return;
+  if (OVERLAYS.some(name => !$(name).classList.contains("hidden"))) return;
+  const opened = openedPosts();
+  const due = reminderCache.find(item => {
+    const time = new Date(item.remind_at).getTime();
+    return !item.done && !opened.has(item.id) && time <= Date.now() && Date.now() - time < 6 * 3600000;
+  });
+  if (!due) return;
+  opened.add(due.id);
+  try { localStorage.setItem("auc_opened", JSON.stringify([...opened].slice(-200))); } catch {}
+  showPost({ id: due.id, title: due.title, text: due.note, platform: due.platform || "" });
+}
+
+// ---------- Scheduled posts ----------
 const hasPostPro = () =>
   Boolean(currentProfile?.is_pro || proBucket("social") || proBucket("all"));
 
@@ -1605,6 +1813,7 @@ async function loadReminders() {
     reminderCache = data;
     pushReminders();
     drawReminders();
+    maybeOpenDue();
   } catch (error) {
     // Never let reminders get in the way of logging in
     console.error("Reminders error:", error);
@@ -1619,7 +1828,7 @@ function pushReminders() {
     .map(item => ({
       id: item.id,
       title: item.title,
-      text: (item.note || "Time to post.").slice(0, 200),
+      text: ((item.platform ? platformName(item.platform) + ": " : "") + (item.note || "Time to post.")).slice(0, 200),
       when: new Date(item.remind_at).getTime()
     }));
   try { window.AndroidFiles.setReminders(JSON.stringify(upcoming)); } catch {}
@@ -1643,7 +1852,7 @@ function drawReminders() {
   list.innerHTML = "";
 
   if (!reminderCache.length) {
-    list.textContent = "No reminders yet.";
+    list.textContent = "Nothing scheduled yet.";
     return;
   }
 
@@ -1653,7 +1862,7 @@ function drawReminders() {
     const late = new Date(item.remind_at) <= new Date();
 
     const title = document.createElement("h4");
-    title.textContent = item.title;
+    title.textContent = (item.platform ? platformName(item.platform) + " · " : "") + item.title;
     const when = document.createElement("p");
     when.textContent = (late ? "Was due " : "") + new Date(item.remind_at).toLocaleString();
     if (late) when.className = "due";
@@ -1676,12 +1885,19 @@ function drawReminders() {
       actions.appendChild(element);
     };
 
-    if (item.note) {
-      button("Copy text", "secondary-btn", async () => {
-        try { await navigator.clipboard.writeText(item.note); toast("Copied."); }
-        catch { toast("Copy unavailable."); }
-      });
-    }
+    button("Post", "secondary-btn", () =>
+      showPost({ id: item.id, title: item.title, text: item.note, platform: item.platform || "" }));
+    button("Edit", "secondary-btn", () => {
+      editingId = item.id;
+      $("reminderTitle").value = item.title;
+      $("reminderNote").value = item.note || "";
+      $("reminderPlatform").value = item.platform || "";
+      const local = new Date(new Date(item.remind_at).getTime() - new Date().getTimezoneOffset() * 60000);
+      $("reminderWhen").value = local.toISOString().slice(0, 16);
+      $("reminderSubmit").textContent = "Save changes";
+      $("reminderCancel").classList.remove("hidden");
+      $("reminderTitle").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
     button("Done", "secondary-btn", async () => {
       await supabaseClient.from("reminders").update({ done: true }).eq("id", item.id);
       loadReminders();
@@ -1705,7 +1921,7 @@ $("reminderForm").addEventListener("submit", async event => {
   if (!requireLogin("Log in to set reminders.", "reminders")) return;
 
   if (!hasPostPro()) {
-    showMessage($("reminderMessage"), "Reminders come with Social Media Pro or All-tools Pro.");
+    showMessage($("reminderMessage"), "Scheduled posts come with Social Media Pro or All-tools Pro.");
     return;
   }
 
@@ -1715,25 +1931,37 @@ $("reminderForm").addEventListener("submit", async event => {
     return;
   }
 
-  const { error } = await supabaseClient.from("reminders").insert({
+  const row = {
     title: $("reminderTitle").value.trim(),
     note: $("reminderNote").value.trim(),
-    remind_at: when.toISOString()
-  });
+    remind_at: when.toISOString(),
+    platform: $("reminderPlatform").value || null
+  };
+  const { error } = editingId
+    ? await supabaseClient.from("reminders").update({ ...row, done: false }).eq("id", editingId)
+    : await supabaseClient.from("reminders").insert(row);
 
   if (error) {
     console.error("Reminder error:", error);
     showMessage($("reminderMessage"),
-      error.message?.includes("REMINDER_PRO") ? "Reminders come with Social Media Pro or All-tools Pro."
-      : error.message?.includes("REMINDER_LIMIT") ? "You can have up to 50 reminders waiting. Delete one first."
-      : "Could not save the reminder. Try again.");
+      error.message?.includes("REMINDER_PRO") ? "Scheduled posts come with Social Media Pro or All-tools Pro."
+      : error.message?.includes("REMINDER_LIMIT") ? "You can have up to 50 scheduled posts waiting. Delete one first."
+      : "Could not save. Try again.");
     return;
   }
 
-  $("reminderForm").reset();
-  showMessage($("reminderMessage"), "Reminder saved.", "success");
+  resetReminderForm();
+  showMessage($("reminderMessage"), editingId ? "Changes saved." : "Post scheduled.", "success");
   loadReminders();
 });
+
+function resetReminderForm() {
+  editingId = null;
+  $("reminderForm").reset();
+  $("reminderSubmit").textContent = "Schedule it";
+  $("reminderCancel").classList.add("hidden");
+}
+$("reminderCancel").addEventListener("click", resetReminderForm);
 
 $("reminderUpgrade").addEventListener("click", () => go("plans"));
 
@@ -1754,8 +1982,9 @@ $("remindBtn").addEventListener("click", () => {
   if (!requireLogin("Log in to set a reminder.", "reminders")) return;
   go("reminders");
   setReminderMinimum();
+  resetReminderForm();
   $("reminderTitle").value = `Post: ${(lastResult?.title || "my result").slice(0, 150)}`;
-  $("reminderNote").value = resultRaw.slice(0, 1000);
+  $("reminderNote").value = resultRaw.slice(0, 3000);
 });
 
 // In-app alert when a reminder comes due while AUCTIFEX is open
@@ -1810,7 +2039,7 @@ function fillSettings() {
   $("startTool").value = startPref();
   $("defaultCurrency").value = currency;
   $("settingsNotify").textContent =
-    `Post reminders are part of Social Media Pro and All-tools Pro. ${notifyStatusText()}`;
+    `Scheduled posts and linked accounts are part of Social Media Pro and All-tools Pro. ${notifyStatusText()}`;
   const where = window.AndroidFiles ? "Android app" : inOldApp() ? "Android app (needs updating)" : "Web browser";
   $("appInfo").textContent = `Running in: ${where}\nVersion: ${APP_VERSION}`;
   $("settingsBubble").classList.toggle("hidden", !window.AndroidFiles?.toggleBubble);

@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=15">
+  <link rel="stylesheet" href="style.css?v=16">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -49,7 +49,7 @@
       <button type="button" data-view="history">History</button>
       <button type="button" data-view="business">Business profile</button>
       <button type="button" data-view="plans">Plans &amp; credits</button>
-      <button type="button" data-view="reminders">Post reminders</button>
+      <button type="button" data-view="reminders">Scheduled posts</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
       <button type="button" data-view="support">Support</button>
       <button type="button" id="bubbleBtn" class="hidden">Floating button</button>
@@ -188,7 +188,8 @@
           <button type="button" id="shareTextBtn" class="secondary-btn">Share</button>
           <button type="button" id="pdfBtn" class="secondary-btn">PDF</button>
           <button type="button" id="wordBtn" class="secondary-btn">Word</button>
-          <button type="button" id="remindBtn" class="secondary-btn">Remind me</button>
+          <button type="button" id="postNowBtn" class="secondary-btn">Post</button>
+          <button type="button" id="remindBtn" class="secondary-btn">Schedule</button>
         </div>
         <div class="chip-row">
           <button type="button" class="secondary-btn refine-btn" data-refine="shorter">Shorter</button>
@@ -340,18 +341,50 @@
 
   <section id="remindersView" class="workspace page hidden">
     <button type="button" class="text-link back-btn">← Back</button>
-    <h2>Post reminders</h2>
-    <p id="reminderLock" class="welcome-description hidden">Reminders come with Social Media Pro and All-tools Pro. <button type="button" id="reminderUpgrade" class="text-link">See plans</button></p>
+    <h2>Scheduled posts</h2>
+    <p id="reminderLock" class="welcome-description hidden">Scheduled posts and linked accounts come with Social Media Pro and All-tools Pro. <button type="button" id="reminderUpgrade" class="text-link">See plans</button></p>
     <p id="notifyStatus" class="welcome-description"></p>
     <button type="button" id="notifyBtn" class="secondary-btn">Turn on notifications</button>
+    <details id="linksBox" class="faq">
+      <summary>My accounts</summary>
+      <p class="welcome-description">Save your handles so Post opens your own page in one tap. We never ask for your passwords.</p>
+      <form id="linksForm">
+        <label for="link_x">X (Twitter)</label>
+        <input id="link_x" data-platform="x" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
+        <label for="link_linkedin">LinkedIn</label>
+        <input id="link_linkedin" data-platform="linkedin" maxlength="120" placeholder="linkedin.com/in/yourname" autocapitalize="none" autocomplete="off">
+        <label for="link_instagram">Instagram</label>
+        <input id="link_instagram" data-platform="instagram" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
+        <label for="link_facebook">Facebook</label>
+        <input id="link_facebook" data-platform="facebook" maxlength="120" placeholder="facebook.com/yourpage" autocapitalize="none" autocomplete="off">
+        <label for="link_tiktok">TikTok</label>
+        <input id="link_tiktok" data-platform="tiktok" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
+        <label for="link_threads">Threads</label>
+        <input id="link_threads" data-platform="threads" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
+        <button class="primary-btn" type="submit">Save my accounts</button>
+      </form>
+      <p id="linksMessage" class="message" aria-live="polite"></p>
+    </details>
+    <h3>Schedule a post</h3>
     <form id="reminderForm">
       <label for="reminderTitle">What to post</label>
       <input id="reminderTitle" maxlength="200" placeholder="e.g. Post part 2 of my thread" required>
-      <label for="reminderNote">Notes (optional)</label>
-      <textarea id="reminderNote" rows="3" maxlength="1000" placeholder="Paste the text you want to post"></textarea>
-      <label for="reminderWhen">Remind me on</label>
+      <label for="reminderNote">Post text</label>
+      <textarea id="reminderNote" rows="4" maxlength="3000" placeholder="Paste the text you want to post"></textarea>
+      <label for="reminderPlatform">Where</label>
+      <select id="reminderPlatform">
+        <option value="">Any (just remind me)</option>
+        <option value="x">X (Twitter)</option>
+        <option value="linkedin">LinkedIn</option>
+        <option value="instagram">Instagram</option>
+        <option value="facebook">Facebook</option>
+        <option value="tiktok">TikTok</option>
+        <option value="threads">Threads</option>
+      </select>
+      <label for="reminderWhen">Post on</label>
       <input id="reminderWhen" type="datetime-local" required>
-      <button class="primary-btn" type="submit">Save reminder</button>
+      <button class="primary-btn" type="submit" id="reminderSubmit">Schedule it</button>
+      <button type="button" id="reminderCancel" class="text-link hidden">Cancel edit</button>
     </form>
     <p id="reminderMessage" class="message" aria-live="polite"></p>
     <h3>Coming up</h3>
@@ -391,7 +424,7 @@
 
     <h3>Notifications</h3>
     <p id="settingsNotify" class="welcome-description"></p>
-    <button type="button" id="settingsReminders" class="secondary-btn">Post reminders</button>
+    <button type="button" id="settingsReminders" class="secondary-btn">Scheduled posts &amp; accounts</button>
 
     <h3>Your data</h3>
     <div class="chip-row">
@@ -441,8 +474,8 @@
       <p>Do not pay again. Wait a minute, open Plans &amp; credits and tap "I paid but don't see my purchase". If it still isn't there after 10 minutes, email us using the payment button below with the date, amount and the email on your account.</p></details>
     <details class="faq"><summary>Do credits expire? Do plans renew by themselves?</summary>
       <p>Bought credits never expire. Pro plans are one-time payments that last 30 days and do not renew automatically; unused Pro credits end with the 30 days. Buying the same plan again before it ends adds the new credits and extends the date.</p></details>
-    <details class="faq"><summary>How do post reminders work?</summary>
-      <p>Social Media Pro and All-tools Pro users can set a date and time to be reminded to post. In the Android app the alert arrives even when the app is closed, once notifications are allowed. In a browser it only works while AUCTIFEX is open.</p></details>
+    <details class="faq"><summary>How do scheduled posts work?</summary>
+      <p>Social Media Pro and All-tools Pro users can schedule a post for a date, time and platform. At that time you get an alert; tap it and AUCTIFEX opens a Post screen with your text, a Copy button and a button that opens the app. You can save your handles under My accounts. In the Android app the alert arrives even when the app is closed. In a browser it only works while AUCTIFEX is open.</p></details>
     <details class="faq"><summary>How do I use the floating button?</summary>
       <p>It is in the Android app only. Open the menu, tap Floating button, and allow "Display over other apps". If it disappears, set AUCTIFEX to "Unrestricted" in your phone's battery settings.</p></details>
     <details class="faq"><summary>Saving and sharing PDF, Word or Excel files</summary>
@@ -485,6 +518,16 @@
     <button type="button" id="sheetCancel" class="text-link">Cancel</button>
   </div>
 </div>
+<div id="postSheet" class="menu-overlay sheet-overlay hidden">
+  <div class="sheet">
+    <h3 id="postTitle">Time to post</h3>
+    <p id="postText" class="post-text"></p>
+    <p id="postHint" class="welcome-description"></p>
+    <div id="postButtons"></div>
+    <button type="button" id="postDone" class="secondary-btn hidden">Mark as posted</button>
+    <button type="button" id="postClose" class="text-link">Close</button>
+  </div>
+</div>
 <div id="balances" class="menu-overlay sheet-overlay hidden">
   <div class="sheet">
     <h3>Your credits</h3>
@@ -496,6 +539,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
