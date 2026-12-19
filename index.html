@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="style.css?v=17">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -101,23 +101,83 @@
 
   <section id="workspaceView" class="workspace">
     <nav class="tool-tabs" aria-label="AUCTIFEX tools">
+      <button type="button" class="tool-tab" data-tool="home">
+        <span class="tab-icon">⌂</span>
+        <span>Home</span>
+      </button>
       <button type="button" class="tool-tab active" data-tool="social">
         <span class="tab-icon linkedin-icon">in</span>
-        <span>Social Media</span>
+        <span>Social</span>
       </button>
       <button type="button" class="tool-tab" data-tool="bio">
         <span class="tab-icon">👤</span>
-        <span>Bio Optimizer</span>
+        <span>Bio</span>
       </button>
       <button type="button" class="tool-tab" data-tool="proposal">
         <span class="tab-icon">📄</span>
-        <span>Proposal Writer</span>
+        <span>Proposals</span>
       </button>
       <button type="button" class="tool-tab" data-tool="clients">
         <span class="tab-icon">💼</span>
-        <span>Client Tracker</span>
+        <span>Clients</span>
       </button>
     </nav>
+
+    <section id="dashPanel" class="dash hidden">
+      <div class="dash-hello">
+        <h2 id="dashTitle">Welcome to AUCTIFEX</h2>
+        <p id="dashSub">Write, polish and track your work with AI.</p>
+      </div>
+
+      <div class="stat-grid">
+        <button type="button" class="stat-card" id="statCredits">
+          <span class="stat-label">Credits <i>⚡</i></span>
+          <strong id="dashCredits">–</strong>
+          <div class="ticks" id="dashTicks" aria-hidden="true"></div>
+          <small id="dashCreditsSub">Log in to see your credits</small>
+        </button>
+        <div class="stat-card">
+          <span class="stat-label">This week <i>✦</i></span>
+          <strong id="dashWeek">–</strong>
+          <div class="ticks" id="dashWeekTicks" aria-hidden="true"></div>
+          <small id="dashWeekSub">results created</small>
+        </div>
+        <button type="button" class="stat-card" id="statClients">
+          <span class="stat-label">Clients <i>💼</i></span>
+          <strong id="dashClients">–</strong>
+          <div class="ticks" id="dashClientTicks" aria-hidden="true"></div>
+          <small id="dashClientsSub">tracked</small>
+        </button>
+        <button type="button" class="stat-card" id="statPosts">
+          <span class="stat-label">Scheduled <i>⏰</i></span>
+          <strong id="dashPosts">–</strong>
+          <div class="ticks" id="dashPostTicks" aria-hidden="true"></div>
+          <small id="dashPostsSub">posts waiting</small>
+        </button>
+      </div>
+
+      <h3 class="dash-heading">Your tools</h3>
+      <div class="tool-cards">
+        <button type="button" class="tool-card" data-open="social"><span class="tool-ico">in</span><strong>Social Media Studio</strong><small>Posts, threads and captions</small></button>
+        <button type="button" class="tool-card" data-open="bio"><span class="tool-ico">👤</span><strong>Bio Optimizer</strong><small>Sharper profiles that get noticed</small></button>
+        <button type="button" class="tool-card" data-open="proposal"><span class="tool-ico">📄</span><strong>Proposal Writer</strong><small>Win more client work</small></button>
+        <button type="button" class="tool-card" data-open="clients"><span class="tool-ico">💼</span><strong>Client Tracker</strong><small>Follow-ups and next steps</small></button>
+      </div>
+
+      <h3 class="dash-heading">Coming up</h3>
+      <div class="upnext" id="dashUpNext"></div>
+
+      <div class="chart-card">
+        <h3 class="dash-heading">Your week</h3>
+        <p id="dashChartTotal" class="chart-total">0 results</p>
+        <div class="bars" id="dashBars" aria-hidden="true"></div>
+      </div>
+
+      <div class="tip-card">
+        <span class="tip-label">Tip of the day</span>
+        <p id="dashTip"></p>
+      </div>
+    </section>
 
     <section id="generatorPanel" class="generator-panel">
       <div class="panel-heading">
@@ -411,6 +471,7 @@
     </select>
     <label for="startTool">Open the app on</label>
     <select id="startTool">
+      <option value="home">Home dashboard</option>
       <option value="social">Social Media Studio</option>
       <option value="bio">Bio Optimizer</option>
       <option value="proposal">Proposal Writer</option>
@@ -539,6 +600,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=16"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>

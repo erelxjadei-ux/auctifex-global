@@ -6,7 +6,7 @@ let supabaseClient = null;
 let currentUser = null;
 let currentProfile = null;
 let authMode = "login";
-let activeTool = "social";
+let activeTool = "home";
 
 const $ = id => document.getElementById(id);
 
@@ -115,7 +115,7 @@ let resultRaw = ""; // the plain text of the result, whatever is drawn on screen
 let reminderCache = [];
 let linksCache = {};
 let editingId = null;
-const APP_VERSION = "19 Dec 2026, build 13";
+const APP_VERSION = "19 Dec 2026, build 14";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -320,6 +320,7 @@ async function openBalances() {
 
 function updateAccountDisplay() {
   const signedIn = Boolean(currentUser);
+  if (activeTool === "home") queueMicrotask(() => drawDashboard());
   $("logoutBtn").classList.toggle("hidden", !signedIn);
   $("menuLogin").classList.toggle("hidden", signedIn);
   $("followUpPro").classList.toggle("hidden", hasClientPro());
@@ -333,7 +334,7 @@ function updateAccountDisplay() {
   }
 
   const bought = currentProfile.credits_remaining ?? 0;
-  const tool = activeTool === "clients" ? "social" : activeTool;
+  const tool = ["clients", "home"].includes(activeTool) ? "social" : activeTool;
   const usable = bought + (proBucket(tool)?.credits || 0) + (proBucket("all")?.credits || 0);
 
   // The button shows whichever balance holds the most
@@ -423,6 +424,8 @@ function clearUserData() {
   $("resultText").textContent = "";
   resultRaw = "";
   reminderCache = [];
+  dashWeek = [];
+  dashClients = null;
   linksCache = {};
   editingId = null;
   pushReminders();
@@ -442,6 +445,7 @@ async function signedIn(user) {
   currentUser = user;
   updateAccountDisplay();
   await Promise.all([loadProfile(), loadBusiness(), loadReminders(), loadLinks()]);
+  if (activeTool === "home") loadDash();
 }
 
 // ---------- Keeping web and app in step ----------
@@ -727,7 +731,7 @@ function updatePlatformOptions() {
 }
 
 function selectTool(tool) {
-  if (!["social", "bio", "proposal", "clients"].includes(tool)) return;
+  if (!["home", "social", "bio", "proposal", "clients"].includes(tool)) return;
 
   activeTool = tool;
 
@@ -736,9 +740,18 @@ function selectTool(tool) {
   });
 
   const isClients = tool === "clients";
+  const isHome = tool === "home";
 
-  $("generatorPanel").classList.toggle("hidden", isClients);
+  $("dashPanel").classList.toggle("hidden", !isHome);
+  $("generatorPanel").classList.toggle("hidden", isClients || isHome);
   $("clientPanel").classList.toggle("hidden", !isClients);
+
+  if (isHome) {
+    updateAccountDisplay();
+    drawDashboard();
+    loadDash();
+    return;
+  }
 
   if (isClients) {
     updateAccountDisplay();
@@ -1813,6 +1826,7 @@ async function loadReminders() {
     reminderCache = data;
     pushReminders();
     drawReminders();
+    if (activeTool === "home") drawDashboard();
     maybeOpenDue();
   } catch (error) {
     // Never let reminders get in the way of logging in
@@ -2021,14 +2035,161 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") loadReminders();
 });
 
+// ---------- Home dashboard ----------
+const TIPS = [
+  "Be specific. Say who the post is for and what you want them to do next.",
+  "Tap Shorter or More formal on a result. The first rewrite of each result is free.",
+  "Add your business details under Business profile so every result sounds like you.",
+  "Schedule your posts for the times your followers are online, then post in one tap.",
+  "Follow up with a client within 48 hours. The Client Tracker keeps the dates for you.",
+  "Turn on web research for results that need fresh facts. It uses 1 extra credit.",
+  "Save your handles under My accounts so Post opens your own page."
+];
+let dashWeek = [];
+let dashClients = null;
+
+async function loadDash() {
+  if (!supabaseClient || !currentUser) return;
+  try {
+    const since = new Date(Date.now() - 7 * 86400000).toISOString();
+    const [week, clients] = await Promise.all([
+      supabaseClient.from("saved_results").select("created_at").gte("created_at", since).limit(500),
+      supabaseClient.from("clients").select("id").limit(1000)
+    ]);
+    dashWeek = week.error ? [] : (week.data || []);
+    dashClients = clients.error ? null : (clients.data || []).length;
+    drawDashboard();
+  } catch (error) {
+    console.error("Dashboard error:", error);
+  }
+}
+
+function drawTicks(id, filled, total = 20) {
+  const box = $(id);
+  box.innerHTML = "";
+  for (let i = 0; i < total; i++) {
+    const tick = document.createElement("span");
+    if (i < filled) tick.className = "on";
+    box.appendChild(tick);
+  }
+}
+
+function drawDashboard() {
+  if (!$("dashPanel")) return;
+  const name = currentUser?.email ? currentUser.email.split("@")[0].replace(/[^A-Za-z]+/g, " ").trim().split(" ")[0] : "";
+  const shownName = name ? name[0].toUpperCase() + name.slice(1).toLowerCase() : "";
+  $("dashTitle").textContent = currentUser ? `Welcome back${shownName ? ", " + shownName : ""}` : "Welcome to AUCTIFEX";
+  $("dashSub").textContent = currentUser
+    ? "Here is a quick look at your work."
+    : "Write, polish and track your work with AI. Log in to get 10 free credits.";
+
+  // Credits
+  if (currentUser && currentProfile) {
+    const top = creditBalances().reduce((best, item) => item.credits > best.credits ? item : best);
+    $("dashCredits").textContent = currentProfile.is_pro ? "PRO" : String(top.credits);
+    $("dashCreditsSub").textContent = currentProfile.is_pro ? "Unlimited generation" : "credits · tap to view";
+    drawTicks("dashTicks", currentProfile.is_pro ? 20 : Math.min(20, Math.round(top.credits / 50 * 20)));
+  } else {
+    $("dashCredits").textContent = "–";
+    $("dashCreditsSub").textContent = currentUser ? "Loading…" : "Log in to see your credits";
+    drawTicks("dashTicks", 0);
+  }
+
+  // This week and the chart
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const day = new Date();
+    day.setHours(0, 0, 0, 0);
+    day.setDate(day.getDate() - i);
+    days.push({ start: day.getTime(), label: day.toLocaleDateString(undefined, { weekday: "short" }).slice(0, 3), count: 0 });
+  }
+  dashWeek.forEach(item => {
+    const time = new Date(item.created_at).getTime();
+    const slot = days.slice().reverse().find(day => time >= day.start);
+    if (slot) slot.count++;
+  });
+  const total = days.reduce((sum, day) => sum + day.count, 0);
+  $("dashWeek").textContent = currentUser ? String(total) : "–";
+  $("dashWeekSub").textContent = total === 1 ? "result created" : "results created";
+  drawTicks("dashWeekTicks", Math.min(20, total * 2));
+  $("dashChartTotal").textContent = currentUser
+    ? (total ? `${total} ${total === 1 ? "result" : "results"} in the last 7 days` : "Nothing yet. Create a result to see your week.")
+    : "Log in to see your week.";
+  const peak = Math.max(1, ...days.map(day => day.count));
+  const bars = $("dashBars");
+  bars.innerHTML = "";
+  days.forEach((day, index) => {
+    const column = document.createElement("div");
+    column.className = "bar-col";
+    const bar = document.createElement("div");
+    bar.className = "bar" + (index % 2 ? " alt" : "") + (day.count && day.count === peak ? " peak" : "");
+    bar.style.setProperty("--h", String(Math.max(0.05, day.count / peak)));
+    const count = document.createElement("span");
+    count.className = "bar-count";
+    count.textContent = day.count || "";
+    const label = document.createElement("small");
+    label.textContent = day.label;
+    column.append(count, bar, label);
+    bars.appendChild(column);
+  });
+
+  // Clients
+  $("dashClients").textContent = currentUser && dashClients !== null ? String(dashClients) : "–";
+  $("dashClientsSub").textContent = hasClientPro() ? "clients tracked" : "of 5 free clients";
+  drawTicks("dashClientTicks", dashClients === null ? 0 : Math.min(20, hasClientPro() ? dashClients * 2 : Math.round(dashClients / 5 * 20)));
+
+  // Scheduled posts
+  const upcoming = reminderCache
+    .filter(item => !item.done && new Date(item.remind_at).getTime() > Date.now() - 6 * 3600000)
+    .sort((a, b) => new Date(a.remind_at) - new Date(b.remind_at));
+  $("dashPosts").textContent = currentUser ? String(upcoming.length) : "–";
+  $("dashPostsSub").textContent = hasPostPro() ? (upcoming.length === 1 ? "post waiting" : "posts waiting") : "Pro feature";
+  drawTicks("dashPostTicks", Math.min(20, upcoming.length * 4));
+
+  const row = $("dashUpNext");
+  row.innerHTML = "";
+  if (!upcoming.length) {
+    const empty = document.createElement("p");
+    empty.className = "up-empty";
+    empty.textContent = hasPostPro()
+      ? "Nothing scheduled. Tap Schedule under any result to plan a post."
+      : "Schedule posts and get a reminder at the right time with Social Media Pro.";
+    row.appendChild(empty);
+  } else {
+    upcoming.slice(0, 8).forEach(item => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "up-card";
+      const time = document.createElement("span");
+      time.className = "up-time";
+      time.textContent = new Date(item.remind_at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+      const title = document.createElement("strong");
+      title.textContent = item.title;
+      const where = document.createElement("small");
+      where.textContent = platformName(item.platform) || "Reminder";
+      card.append(time, title, where);
+      card.addEventListener("click", () => go("reminders"));
+      row.appendChild(card);
+    });
+  }
+
+  $("dashTip").textContent = TIPS[Math.floor(Date.now() / 86400000) % TIPS.length];
+}
+
+document.querySelectorAll("[data-open]").forEach(card =>
+  card.addEventListener("click", () => { selectTool(card.dataset.open); window.scrollTo(0, 0); }));
+$("statCredits").addEventListener("click", () => $("headerBtn").click());
+$("statClients").addEventListener("click", () => selectTool("clients"));
+$("statPosts").addEventListener("click", () => go(currentUser ? "reminders" : "auth"));
+
 // ---------- Settings ----------
-const START_TOOLS = ["social", "bio", "proposal", "clients"];
+const START_TOOLS = ["home", "social", "bio", "proposal", "clients"];
 function startPref() {
   try {
     const saved = localStorage.getItem("auc_start");
     if (START_TOOLS.includes(saved)) return saved;
   } catch {}
-  return "social";
+  return "home";
 }
 
 function fillSettings() {
