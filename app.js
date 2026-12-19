@@ -162,8 +162,8 @@ try {
 }
 
 // ---------- Pages ----------
-const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders"];
-const NEEDS_LOGIN = ["history", "business", "settings", "reminders"];
+const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders", "accounts"];
+const NEEDS_LOGIN = ["history", "business", "settings", "reminders", "accounts"];
 const viewElement = view => $(view === "home" ? "workspaceView" : view + "View");
 
 function showView(view) {
@@ -183,7 +183,8 @@ function showView(view) {
   if (view === "business") fillBusinessForm();
   if (view === "plans") updateAccountDisplay();
   if (view === "settings") fillSettings();
-  if (view === "reminders") { loadReminders(); loadLinks(); }
+  if (view === "reminders") loadReminders();
+  if (view === "accounts") { loadLinks(); $("accountsLock").classList.toggle("hidden", hasPostPro()); }
   if (view === "support") fillSupport();
   if (view === "home" && activeTool === "clients") renderClients();
 }
@@ -1692,47 +1693,91 @@ async function loadLinks() {
 }
 
 function fillLinks() {
-  $("linksForm").querySelectorAll("input[data-platform]").forEach(input => {
-    input.value = linksCache[input.dataset.platform] ? "@" + linksCache[input.dataset.platform] : "";
+  const list = $("linksList");
+  list.innerHTML = "";
+  const keys = Object.keys(PLATFORMS).filter(key => linksCache[key]);
+  if (!keys.length) {
+    const empty = document.createElement("p");
+    empty.className = "welcome-description";
+    empty.textContent = "No accounts added yet.";
+    list.appendChild(empty);
+    return;
+  }
+  keys.forEach(key => {
+    const card = document.createElement("article");
+    card.className = "client-card";
+    const title = document.createElement("h4");
+    title.textContent = platformName(key);
+    const handle = document.createElement("p");
+    handle.textContent = "@" + linksCache[key];
+    const actions = document.createElement("div");
+    actions.className = "chip-row";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "secondary-btn";
+    open.textContent = "Open page";
+    open.addEventListener("click", () => openLink(PLATFORMS[key].page(linksCache[key])));
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "secondary-btn";
+    edit.textContent = "Change";
+    edit.addEventListener("click", () => {
+      $("linkPlatform").value = key;
+      $("linkHandle").value = "@" + linksCache[key];
+      $("linkHandle").focus();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "delete-client";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", async () => {
+      const { error } = await supabaseClient.from("social_links").delete().eq("platform", key);
+      if (error) return showMessage($("linksMessage"), "Could not remove it. Try again.");
+      showMessage($("linksMessage"), `${platformName(key)} removed.`, "success");
+      loadLinks();
+    });
+    actions.append(open, edit, remove);
+    card.append(title, handle, actions);
+    list.appendChild(card);
   });
 }
 
+$("linkPlatform").addEventListener("change", () => {
+  $("linkHandle").placeholder = $("linkPlatform").value === "linkedin" ? "linkedin.com/in/yourname"
+    : $("linkPlatform").value === "facebook" ? "facebook.com/yourpage" : "@yourname";
+});
+
+// One account is added or changed at a time
 $("linksForm").addEventListener("submit", async event => {
   event.preventDefault();
-  if (!requireLogin("Log in to link your accounts.", "reminders")) return;
+  if (!requireLogin("Log in to add your accounts.", "accounts")) return;
   if (!hasPostPro()) {
     showMessage($("linksMessage"), "Linked accounts come with Social Media Pro or All-tools Pro.");
     return;
   }
-  const keep = [], drop = [];
-  for (const input of $("linksForm").querySelectorAll("input[data-platform]")) {
-    const platform = input.dataset.platform;
-    const handle = cleanHandle(platform, input.value);
-    if (handle === null) {
-      showMessage($("linksMessage"), `The ${platformName(platform)} name looks wrong. Use just your name, like @yourname.`);
-      return;
-    }
-    if (handle) keep.push({ user_id: currentUser.id, platform, handle });
-    else drop.push(platform);
+  const platform = $("linkPlatform").value;
+  const handle = cleanHandle(platform, $("linkHandle").value);
+  if (!handle) {
+    showMessage($("linksMessage"), `That ${platformName(platform)} name looks wrong. Use just your name, like @yourname.`);
+    return;
   }
-  try {
-    if (keep.length) {
-      const { error } = await supabaseClient.from("social_links").upsert(keep, { onConflict: "user_id,platform" });
-      if (error) throw error;
-    }
-    if (drop.length) {
-      const { error } = await supabaseClient.from("social_links").delete().in("platform", drop);
-      if (error) throw error;
-    }
-    showMessage($("linksMessage"), "Saved.", "success");
-    loadLinks();
-  } catch (error) {
+  const { error } = await supabaseClient.from("social_links")
+    .upsert({ user_id: currentUser.id, platform, handle }, { onConflict: "user_id,platform" });
+  if (error) {
     console.error("Links save error:", error);
     showMessage($("linksMessage"), error.message?.includes("LINK_PRO")
       ? "Linked accounts come with Social Media Pro or All-tools Pro."
       : "Could not save. Try again.");
+    return;
   }
+  $("linkHandle").value = "";
+  showMessage($("linksMessage"), `${platformName(platform)} account saved.`, "success");
+  loadLinks();
 });
+
+$("goAccounts").addEventListener("click", () => go("accounts"));
+$("accountsUpgrade").addEventListener("click", () => go("plans"));
+$("settingsAccounts").addEventListener("click", () => go("accounts"));
 
 // The Post screen: copy the text, then jump into the app
 let postItem = null;

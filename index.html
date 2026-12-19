@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=18">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -50,6 +50,7 @@
       <button type="button" data-view="business">Business profile</button>
       <button type="button" data-view="plans">Plans &amp; credits</button>
       <button type="button" data-view="reminders">Scheduled posts</button>
+      <button type="button" data-view="accounts">My accounts</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
       <button type="button" data-view="support">Support</button>
       <button type="button" id="bubbleBtn" class="hidden">Floating button</button>
@@ -405,26 +406,7 @@
     <p id="reminderLock" class="welcome-description hidden">Scheduled posts and linked accounts come with Social Media Pro and All-tools Pro. <button type="button" id="reminderUpgrade" class="text-link">See plans</button></p>
     <p id="notifyStatus" class="welcome-description"></p>
     <button type="button" id="notifyBtn" class="secondary-btn">Turn on notifications</button>
-    <details id="linksBox" class="faq">
-      <summary>My accounts</summary>
-      <p class="welcome-description">Save your handles so Post opens your own page in one tap. We never ask for your passwords.</p>
-      <form id="linksForm">
-        <label for="link_x">X (Twitter)</label>
-        <input id="link_x" data-platform="x" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
-        <label for="link_linkedin">LinkedIn</label>
-        <input id="link_linkedin" data-platform="linkedin" maxlength="120" placeholder="linkedin.com/in/yourname" autocapitalize="none" autocomplete="off">
-        <label for="link_instagram">Instagram</label>
-        <input id="link_instagram" data-platform="instagram" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
-        <label for="link_facebook">Facebook</label>
-        <input id="link_facebook" data-platform="facebook" maxlength="120" placeholder="facebook.com/yourpage" autocapitalize="none" autocomplete="off">
-        <label for="link_tiktok">TikTok</label>
-        <input id="link_tiktok" data-platform="tiktok" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
-        <label for="link_threads">Threads</label>
-        <input id="link_threads" data-platform="threads" maxlength="70" placeholder="@yourname" autocapitalize="none" autocomplete="off">
-        <button class="primary-btn" type="submit">Save my accounts</button>
-      </form>
-      <p id="linksMessage" class="message" aria-live="polite"></p>
-    </details>
+    <button type="button" id="goAccounts" class="text-link">Manage my accounts →</button>
     <h3>Schedule a post</h3>
     <form id="reminderForm">
       <label for="reminderTitle">What to post</label>
@@ -449,6 +431,31 @@
     <p id="reminderMessage" class="message" aria-live="polite"></p>
     <h3>Coming up</h3>
     <div id="reminderList"></div>
+  </section>
+
+  <section id="accountsView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>My accounts</h2>
+    <p id="accountsLock" class="welcome-description hidden">Linked accounts come with Social Media Pro and All-tools Pro. <button type="button" id="accountsUpgrade" class="text-link">See plans</button></p>
+    <p class="welcome-description">Add the pages you post from, one at a time. Post then opens your own page in one tap. We never ask for passwords.</p>
+    <div id="linksList"></div>
+    <h3>Add an account</h3>
+    <form id="linksForm">
+      <label for="linkPlatform">Platform</label>
+      <select id="linkPlatform">
+        <option value="x">X (Twitter)</option>
+        <option value="linkedin">LinkedIn</option>
+        <option value="instagram">Instagram</option>
+        <option value="facebook">Facebook</option>
+        <option value="tiktok">TikTok</option>
+        <option value="threads">Threads</option>
+      </select>
+      <label for="linkHandle">Your name on it</label>
+      <input id="linkHandle" maxlength="120" placeholder="@yourname" autocapitalize="none" autocomplete="off" required>
+      <button class="primary-btn" type="submit">Add account</button>
+    </form>
+    <p class="welcome-description">One account for each platform. Adding it again replaces the old one.</p>
+    <p id="linksMessage" class="message" aria-live="polite"></p>
   </section>
 
   <section id="settingsView" class="workspace page hidden">
@@ -485,7 +492,10 @@
 
     <h3>Notifications</h3>
     <p id="settingsNotify" class="welcome-description"></p>
-    <button type="button" id="settingsReminders" class="secondary-btn">Scheduled posts &amp; accounts</button>
+    <div class="chip-row">
+      <button type="button" id="settingsReminders" class="secondary-btn">Scheduled posts</button>
+      <button type="button" id="settingsAccounts" class="secondary-btn">My accounts</button>
+    </div>
 
     <h3>Your data</h3>
     <div class="chip-row">
@@ -600,6 +610,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
