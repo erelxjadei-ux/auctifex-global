@@ -1381,3 +1381,13 @@ input, textarea, select {
   .stat-grid, .tool-cards { grid-template-columns: repeat(4, 1fr); }
   .dash-hello h2 { font-size: 30px; }
 }
+
+/* W.F 70: share sheet */
+#shareButtons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+#shareButtons .primary-btn { grid-column: 1 / -1; }
+.share-kind { margin: 0; }
+#dashShare { justify-self: start; }

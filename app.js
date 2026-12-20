@@ -116,7 +116,7 @@ let reminderCache = [];
 let linksCache = []; // every linked account: { id, platform, handle }
 let editingLink = null;
 let editingId = null;
-const APP_VERSION = "19 Dec 2026, build 14";
+const APP_VERSION = "20 Dec 2026, build 15";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -198,7 +198,7 @@ function go(view) {
 }
 
 // Menu and pop-up sheets also take one Back press to close
-const OVERLAYS = ["menuOverlay", "sheet", "balances", "postSheet"];
+const OVERLAYS = ["menuOverlay", "sheet", "balances", "postSheet", "shareSheet"];
 let quietPop = false;
 function openOverlay(id) {
   if ($(id).classList.contains("hidden")) {
@@ -1657,8 +1657,10 @@ function cleanHandle(platform, raw) {
 function openLink(url) {
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.target = "_blank";
-  anchor.rel = "noopener";
+  if (/^https?:/i.test(url)) {
+    anchor.target = "_blank";
+    anchor.rel = "noopener";
+  }
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
@@ -2096,6 +2098,64 @@ function checkDueReminders() {
 setInterval(checkDueReminders, 30000);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") loadReminders();
+});
+
+// ---------- Sharing the app ----------
+const SITE_URL = "https://erelxjadei-ux.github.io/auctifex-global/";
+const APK_URL = "https://github.com/erelxjadei-ux/auctifex-global/releases/download/app-latest/AUCTIFEX.apk";
+
+function shareMessage(kind) {
+  if (kind === "app") {
+    return "I use AUCTIFEX to write social posts, bios and client proposals with AI. Get the Android app (open the file after it downloads): " + APK_URL;
+  }
+  return "I use AUCTIFEX to write social posts, bios and client proposals with AI. New accounts get 10 free credits. Try it: " + SITE_URL;
+}
+
+function openShare() {
+  drawShare();
+  openOverlay("shareSheet");
+}
+
+function drawShare() {
+  const kind = document.querySelector('[name="shareKind"]:checked').value;
+  const link = kind === "app" ? APK_URL : SITE_URL;
+  const message = shareMessage(kind);
+  $("shareText").textContent = message;
+  const wrap = $("shareButtons");
+  wrap.innerHTML = "";
+  const add = (label, className, run) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener("click", run);
+    wrap.appendChild(button);
+  };
+  const e = encodeURIComponent;
+  add("Share…", "primary-btn", async () => {
+    try {
+      const note = await shareText(message);
+      if (note) toast(note);
+    } catch (error) {
+      toast(error.message || "Sharing failed.");
+    }
+  });
+  add("Copy message", "secondary-btn", async () => toast(await copyText(message) ? "Copied." : "Copy failed."));
+  add("WhatsApp", "secondary-btn", () => openLink(`https://wa.me/?text=${e(message)}`));
+  add("Telegram", "secondary-btn", () => openLink(`https://t.me/share/url?url=${e(link)}&text=${e(message.replace(link, "").trim())}`));
+  add("X", "secondary-btn", () => openLink(`https://x.com/intent/post?text=${e(message)}`));
+  add("LinkedIn", "secondary-btn", () => openLink(`https://www.linkedin.com/sharing/share-offsite/?url=${e(link)}`));
+  add("Facebook", "secondary-btn", () => openLink(`https://www.facebook.com/sharer/sharer.php?u=${e(link)}`));
+  add("Email", "secondary-btn", () => openLink(`mailto:?subject=${e("Try AUCTIFEX")}&body=${e(message)}`));
+}
+
+document.querySelectorAll('[name="shareKind"]').forEach(radio => radio.addEventListener("change", drawShare));
+$("shareMenuBtn").addEventListener("click", openShare);
+$("settingsShare").addEventListener("click", openShare);
+$("dashShare").addEventListener("click", openShare);
+$("shareClose").addEventListener("click", () => closeOverlay("shareSheet"));
+$("shareSheet").addEventListener("click", event => {
+  if (event.target === $("shareSheet")) closeOverlay("shareSheet");
 });
 
 // ---------- Home dashboard ----------

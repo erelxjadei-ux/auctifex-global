@@ -10,10 +10,23 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="AUCTIFEX">
   <title>AUCTIFEX GLOBAL</title>
+  <meta name="description" content="Write social posts, bios and proposals with AI. Track clients and schedule posts. New accounts get 10 free credits.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AUCTIFEX Global">
+  <meta property="og:title" content="AUCTIFEX Global: AI writing tools for social posts, bios and proposals">
+  <meta property="og:description" content="Write social posts, bios and client proposals in seconds. Track clients and schedule posts. 10 free credits to start.">
+  <meta property="og:url" content="https://erelxjadei-ux.github.io/auctifex-global/">
+  <meta property="og:image" content="https://erelxjadei-ux.github.io/auctifex-global/assets/share-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AUCTIFEX Global: AI writing tools for social posts, bios and proposals">
+  <meta name="twitter:description" content="Write social posts, bios and client proposals in seconds. 10 free credits to start.">
+  <meta name="twitter:image" content="https://erelxjadei-ux.github.io/auctifex-global/assets/share-card.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=19">
+  <link rel="stylesheet" href="style.css?v=20">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -53,6 +66,7 @@
       <button type="button" data-view="accounts">My accounts</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
       <button type="button" data-view="support">Support</button>
+      <button type="button" id="shareMenuBtn">Share AUCTIFEX</button>
       <button type="button" id="bubbleBtn" class="hidden">Floating button</button>
       <a href="privacy.html">Privacy</a>
       <a href="terms.html">Terms &amp; refunds</a>
@@ -178,6 +192,7 @@
         <span class="tip-label">Tip of the day</span>
         <p id="dashTip"></p>
       </div>
+      <button type="button" id="dashShare" class="secondary-btn">Share AUCTIFEX with a friend</button>
     </section>
 
     <section id="generatorPanel" class="generator-panel">
@@ -514,6 +529,10 @@
     <button type="button" id="settingsLogout" class="secondary-btn">Log out</button>
     <p id="settingsMessage" class="message" aria-live="polite"></p>
 
+    <h3>Share AUCTIFEX</h3>
+    <p class="welcome-description">Send the app to friends and clients.</p>
+    <button type="button" id="settingsShare" class="secondary-btn">Share the app</button>
+
     <h3>About this app</h3>
     <p id="appInfo" class="balance"></p>
     <button type="button" id="settingsBubble" class="secondary-btn hidden">Floating button on or off</button>
@@ -590,6 +609,19 @@
     <button type="button" id="sheetCancel" class="text-link">Cancel</button>
   </div>
 </div>
+<div id="shareSheet" class="menu-overlay sheet-overlay hidden">
+  <div class="sheet">
+    <h3>Share AUCTIFEX</h3>
+    <fieldset class="length-picker share-kind">
+      <legend>What to share</legend>
+      <label><input type="radio" name="shareKind" value="web" checked><span>Website</span></label>
+      <label><input type="radio" name="shareKind" value="app"><span>Android app</span></label>
+    </fieldset>
+    <p id="shareText" class="post-text"></p>
+    <div id="shareButtons"></div>
+    <button type="button" id="shareClose" class="text-link">Close</button>
+  </div>
+</div>
 <div id="postSheet" class="menu-overlay sheet-overlay hidden">
   <div class="sheet">
     <h3 id="postTitle">Time to post</h3>
@@ -611,6 +643,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
