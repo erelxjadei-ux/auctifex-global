@@ -80,6 +80,95 @@ function ffmpeg(args) {
   });
 }
 
+function probeSeconds(file) {
+  return new Promise((resolve, reject) => {
+    const p = spawn("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+    let o = "";
+    p.stdout.on("data", d => { o += d; });
+    p.on("close", () => { const n = parseFloat(o); n > 0 ? resolve(n) : reject(new Error("That file does not look like a video.")); });
+  });
+}
+
+const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
+const GEMINI_BASE = process.env.GEMINI_BASE || "https://generativelanguage.googleapis.com";
+const MAX_SOURCE_SECONDS = 30 * 60;
+
+function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
+
+// Turns the model's answer into safe, sorted, non-overlapping moments
+function cleanMoments(raw, duration, count, maxLen) {
+  let list;
+  try { list = JSON.parse(raw); } catch { const m = String(raw).match(/\[[\s\S]*\]/); try { list = m && JSON.parse(m[0]); } catch { list = null; } }
+  if (list && !Array.isArray(list) && Array.isArray(list.moments)) list = list.moments;
+  if (!Array.isArray(list)) throw new Error("The AI answer could not be read. Try again.");
+  const out = [];
+  for (const m of list) {
+    let start = Number(m.start), end = Number(m.end);
+    if (!(start >= 0) || !(end > start) || start >= duration) continue;
+    end = Math.min(end, duration, start + maxLen);
+    if (end - start < 8) continue;
+    if (out.some(o => start < o.end && end > o.start)) continue;
+    out.push({
+      start: Math.round(start), end: Math.round(end),
+      title: String(m.title || "").slice(0, 90),
+      summary: String(m.summary || "").slice(0, 300),
+      tags: (Array.isArray(m.tags) ? m.tags : []).map(t => String(t).replace(/[^\p{L}\p{N}_]/gu, "")).filter(Boolean).slice(0, 8),
+      score: Math.max(0, Math.min(10, Number(m.score) || 0))
+    });
+  }
+  out.sort((a, b) => b.score - a.score);
+  return out.slice(0, count).sort((a, b) => a.start - b.start);
+}
+
+async function askGemini(audioB64, duration, count, maxLen) {
+  const prompt =
+    "You are an editor making short social media clips from this recording (" + mmss(duration) + " long). " +
+    "Listen to it and pick the " + count + " most interesting, shareable moments: strong opinions, stories, surprising facts, useful tips, emotional or funny moments. " +
+    "Each clip must start at the beginning of a thought and end at the end of one, be between 20 and " + maxLen + " seconds, and must not overlap another. " +
+    "Give start and end in seconds from the beginning of the recording. " +
+    "Reply with only a JSON array. Each item: {\"start\":number,\"end\":number,\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"score\":1-10 how likely it is to do well}. " +
+    "Write the title, summary and tags in the language spoken in the recording.";
+  const r = await fetch(GEMINI_BASE + "/v1beta/models/" + GEMINI_MODEL + ":generateContent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mp3", data: audioB64 } }, { text: prompt }] }],
+      generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 4096 }
+    })
+  });
+  if (!r.ok) throw new Error("The AI service is busy (" + r.status + "). Try again.");
+  const data = await r.json();
+  return (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+}
+
+async function analyze(req, res) {
+  const body = await readBody(req);
+  const count = Math.max(1, Math.min(6, parseInt(body.count, 10) || 3));
+  const maxLen = Math.max(20, Math.min(MAX_CLIP_SECONDS, parseInt(body.maxSeconds, 10) || 60));
+  if (!GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." });
+  if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." });
+  running++;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "an-"));
+  try {
+    const src = path.join(dir, "source");
+    const audio = path.join(dir, "audio.mp3");
+    await download(String(body.url || ""), src);
+    const duration = await probeSeconds(src);
+    if (duration > MAX_SOURCE_SECONDS) return json(res, 400, { error: "Videos can be at most 30 minutes." });
+    await ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", audio]);
+    const b64 = fs.readFileSync(audio).toString("base64");
+    const moments = cleanMoments(await askGemini(b64, duration, count, maxLen), duration, count, maxLen);
+    if (!moments.length) return json(res, 422, { error: "No clear moments were found in this video." });
+    json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), moments });
+  } catch (e) {
+    json(res, 400, { error: e.message });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    running--;
+  }
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = "";
@@ -114,13 +203,17 @@ async function cut(req, res) {
   }
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
     if (req.method === "GET" && req.url === "/health") return json(res, 200, { ok: true });
     if (!authorised(req)) return json(res, 401, { error: "Not allowed." });
     if (req.method === "POST" && req.url === "/cut") return await cut(req, res);
+    if (req.method === "POST" && req.url === "/analyze") return await analyze(req, res);
     json(res, 404, { error: "Not found." });
   } catch (e) {
     if (!res.headersSent) json(res, 500, { error: "Something went wrong." });
   }
-}).listen(PORT, () => console.log("Clips server on " + PORT));
+});
+if (require.main === module) server.listen(PORT, () => console.log("Clips server on " + PORT));
+
+module.exports = { cleanMoments };
