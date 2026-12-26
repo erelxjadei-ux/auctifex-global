@@ -1,7 +1,7 @@
 // AUCTIFEX Clips (W.F 79): paste a video link, get the best moments, make clips.
 // Uses app.js helpers: $, supabaseClient, showMessage, copyText, toast, go.
 window.Clips = (function () {
-  var state = { url: "", moments: [], maxSeconds: 60, busy: false };
+  var state = { url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
@@ -19,17 +19,21 @@ window.Clips = (function () {
     if (!$("clipsOwns").checked) return showMessage(msg, "Please confirm you have the right to use this video.");
     state.busy = true; state.url = url;
     state.maxSeconds = +$("clipsLength").value;
+    state.mode = document.querySelector('input[name="clipsMode"]:checked').value;
+    state.reel = null; state.moments = [];
     $("clipsFind").disabled = true;
     $("clipsResults").innerHTML = "";
     showMessage(msg, "Listening to your video. This can take a few minutes, so please keep this page open...", "success");
     try {
       var res = await supabaseClient.functions.invoke("clever-action", {
-        body: { url: url, owns: true, count: 3, maxSeconds: state.maxSeconds }
+        body: { url: url, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: state.mode }
       });
       if (res.error) throw new Error(await failText(res.error));
       if (!res.data || !res.data.success) throw new Error((res.data && res.data.error) || "Could not look at this video.");
-      state.moments = res.data.moments;
-      showMessage(msg, "Found " + state.moments.length + " clip" + (state.moments.length === 1 ? "" : "s") + " in your " + res.data.minutes + "-minute video. " + res.data.cost + " credit" + (res.data.cost === 1 ? "" : "s") + " used.", "success");
+      state.moments = res.data.moments || [];
+      state.reel = res.data.reel || null;
+      var n = state.reel ? 1 : state.moments.length;
+      showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + res.data.minutes + "-minute video. " + res.data.cost + " credit" + (res.data.cost === 1 ? "" : "s") + " used.", "success");
       render();
       if (typeof loadProfile === "function") loadProfile();
     } catch (e) {
@@ -40,6 +44,19 @@ window.Clips = (function () {
   }
 
   function render() {
+    if (state.reel) {
+      var r = state.reel, t = r.title + "\n\n" + r.summary + "\n\n" + r.tags.map(function (x) { return "#" + x; }).join(" ");
+      $("clipsResults").innerHTML = '<div class="clip-card" data-i="0">' +
+        '<p class="th-kicker">Highlights reel · ' + r.parts.length + " parts · " + r.seconds + " sec</p>" +
+        "<h3>" + esc(r.title) + "</h3><p>" + esc(r.summary) + "</p>" +
+        '<p class="clip-tags">' + r.tags.map(function (x) { return "#" + esc(x); }).join(" ") + "</p>" +
+        '<p class="welcome-description">Parts: ' + r.parts.map(function (p) { return mmss(p.start) + "–" + mmss(p.end); }).join(" · ") + "</p>" +
+        '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
+        '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make highlights reel</button>' +
+        '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(t) + '">Copy title, summary and tags</button></div>' +
+        '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
+      return;
+    }
     $("clipsResults").innerHTML = state.moments.map(function (m, i) {
       var text = m.title + "\n\n" + m.summary + "\n\n" + m.tags.map(function (t) { return "#" + t; }).join(" ");
       return '<div class="clip-card" data-i="' + i + '">' +
@@ -54,7 +71,7 @@ window.Clips = (function () {
   }
 
   async function make(card) {
-    var m = state.moments[+card.dataset.i], msg = card.querySelector(".clip-msg"), btn = card.querySelector(".clip-make");
+    var m = state.reel ? { parts: state.reel.parts } : state.moments[+card.dataset.i], msg = card.querySelector(".clip-msg"), btn = card.querySelector(".clip-make");
     btn.disabled = true;
     showMessage(msg, "Making your clip...", "success");
     try {
@@ -65,7 +82,7 @@ window.Clips = (function () {
       var r = await fetch(SUPABASE_URL + "/functions/v1/clever-action", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: SUPABASE_PUBLISHABLE_KEY },
-        body: JSON.stringify({ action: "cut", url: state.url, owns: true, start: m.start, end: m.end, vertical: card.querySelector(".clip-vertical").checked })
+        body: JSON.stringify({ action: "cut", url: state.url, owns: true, start: m.start, end: m.end, parts: m.parts, vertical: card.querySelector(".clip-vertical").checked })
       });
       if (!r.ok) {
         var d = await r.json().catch(function () { return null; });
@@ -89,12 +106,23 @@ window.Clips = (function () {
       '<label for="clipsUrl">Video link</label>' +
       '<input id="clipsUrl" type="url" placeholder="https://… (direct link, Google Drive or Dropbox)" autocomplete="off">' +
       '<p class="welcome-description">Make sure the link is public ("anyone with the link"). Videos up to 30 minutes work best with clear speech, such as sermons, podcasts and lectures.</p>' +
-      '<label for="clipsLength">Longest clip</label>' +
+      '<label>What do you want?</label>' +
+      '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsMode" value="reel" checked hidden>Highlights reel</label><label class="th-size"><input type="radio" name="clipsMode" value="clips" hidden>Separate clips</label></div>' +
+      '<p id="clipsModeHelp" class="welcome-description">One short video made from the best parts of your video, joined together.</p>' +
+      '<label for="clipsLength" id="clipsLengthLabel">Total length</label>' +
       '<select id="clipsLength"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option></select>' +
       '<label class="th-check"><input id="clipsOwns" type="checkbox"> I own this video or have permission to use it</label>' +
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
       '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsResults"></div>';
     $("clipsFind").addEventListener("click", find);
+    box.querySelectorAll('input[name="clipsMode"]').forEach(function (r) {
+      r.addEventListener("change", function () {
+        box.querySelectorAll(".th-sizes .th-size").forEach(function (l) { l.classList.toggle("on", l.contains(r) ? r.checked : !r.checked); });
+        var reel = r.value === "reel";
+        $("clipsLengthLabel").textContent = reel ? "Total length" : "Longest clip";
+        $("clipsModeHelp").textContent = reel ? "One short video made from the best parts of your video, joined together." : "Up to 3 separate clips, each one unbroken piece of the video.";
+      });
+    });
     $("clipsResults").addEventListener("click", function (e) {
       var card = e.target.closest(".clip-card");
       if (!card) return;

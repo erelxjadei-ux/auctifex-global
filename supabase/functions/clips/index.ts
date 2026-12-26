@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
       const r = await fetch(server + "/cut", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": key },
-        body: JSON.stringify({ url: source, start, end, vertical: body.vertical === true }),
+        body: JSON.stringify({ url: source, start, end, parts: Array.isArray(body.parts) ? body.parts.slice(0, 8) : undefined, vertical: body.vertical === true }),
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
@@ -90,7 +90,7 @@ Deno.serve(async (req) => {
     const r = await fetch(server + "/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": key },
-      body: JSON.stringify({ url: source, count, maxSeconds, maxMinutes }),
+      body: JSON.stringify({ url: source, count, maxSeconds, maxMinutes, mode: body.mode === "reel" ? "reel" : "clips" }),
     });
     const found = await r.json().catch(() => ({}));
     if (!r.ok) return send({ error: found.error || "Could not look at this video." }, 400);
@@ -106,7 +106,7 @@ Deno.serve(async (req) => {
     await admin.rpc("finish_spend", { p_request: requestId });
     reserved = false;
 
-    return send({ success: true, cost, minutes: found.minutes, duration: found.duration, moments: found.moments });
+    return send({ success: true, cost, minutes: found.minutes, duration: found.duration, moments: found.moments, reel: found.reel });
   } catch (e) {
     if (reserved && requestId && admin) await admin.rpc("refund_spend", { p_request: requestId }).catch(() => {});
     console.error("Clips error:", e);

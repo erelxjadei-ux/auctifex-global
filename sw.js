@@ -1,8 +1,8 @@
 /* © 2026 AUCTIFEX. All rights reserved. */
 // Keeps a copy of the app so it opens even with no signal.
 // The network always wins when it is available, so updates still arrive right away.
-const CACHE = "auctifex-v25";
-const SHELL = ["./", "index.html", "style.css?v=23", "app.js?v=23", "clips.js?v=3", "theme.js?v=1", "files.js", "assets/auctifex-logo.png", "assets/icon-192.png"];
+const CACHE = "auctifex-v26";
+const SHELL = ["./", "index.html", "style.css?v=23", "app.js?v=23", "clips.js?v=4", "theme.js?v=1", "files.js", "assets/auctifex-logo.png", "assets/icon-192.png"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => Promise.allSettled(SHELL.map(url => cache.add(url)))));

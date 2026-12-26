@@ -121,8 +121,45 @@ function cleanMoments(raw, duration, count, maxLen) {
   return out.slice(0, count).sort((a, b) => a.start - b.start);
 }
 
-async function askGemini(audioB64, duration, count, maxLen) {
-  const prompt =
+function cleanReel(raw, duration, maxLen) {
+  let r;
+  try { r = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
+  if (Array.isArray(r)) r = r[0];
+  if (!r || !Array.isArray(r.parts)) throw new Error("The AI answer could not be read. Try again.");
+  const parts = [];
+  for (const p of r.parts.slice().sort((a, b) => Number(a.start) - Number(b.start))) {
+    let start = Number(p.start), end = Number(p.end);
+    if (!(start >= 0) || !(end > start) || start >= duration) continue;
+    end = Math.min(end, duration);
+    if (end - start < 3) continue;
+    if (parts.length && start < parts[parts.length - 1].end) start = parts[parts.length - 1].end;
+    if (end - start < 3) continue;
+    parts.push({ start: Math.round(start), end: Math.round(end) });
+  }
+  let total = 0; const kept = [];
+  for (const p of parts.slice(0, 8)) {
+    const room = maxLen - total;
+    if (room < 3) break;
+    const len = Math.min(p.end - p.start, room);
+    kept.push({ start: p.start, end: p.start + len });
+    total += len;
+  }
+  if (!kept.length || total < 8) throw new Error("No clear highlights were found in this video.");
+  return {
+    title: String(r.title || "").slice(0, 90), summary: String(r.summary || "").slice(0, 300),
+    tags: (Array.isArray(r.tags) ? r.tags : []).map(t => String(t).replace(/[^\p{L}\p{N}_]/gu, "")).filter(Boolean).slice(0, 8),
+    parts: kept, seconds: total
+  };
+}
+
+async function askGemini(audioB64, duration, count, maxLen, reel) {
+  const prompt = reel ?
+    "You are an editor making ONE short highlights video from this recording (" + mmss(duration) + " long). " +
+    "Listen and pick 3 to 6 of the most interesting short moments from different places in the recording, in the order they happen. " +
+    "Each moment must start at the beginning of a sentence and end at the end of one, and be between 5 and 25 seconds. " +
+    "Together they must add up to about " + maxLen + " seconds and never more. They must not overlap. Give start and end in seconds from the beginning. " +
+    "Reply with only a JSON object: {\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"parts\":[{\"start\":number,\"end\":number}]}. " +
+    "Write the title, summary and tags in the language spoken in the recording." :
     "You are an editor making short social media clips from this recording (" + mmss(duration) + " long). " +
     "Listen to it and pick the " + count + " most interesting, shareable moments: strong opinions, stories, surprising facts, useful tips, emotional or funny moments. " +
     "Each clip must start at the beginning of a thought and end at the end of one, be between 20 and " + maxLen + " seconds, and must not overlap another. " +
@@ -160,7 +197,10 @@ async function analyze(req, res) {
     if (Math.ceil(duration / 60) > maxMinutes) return json(res, 400, { error: "This video is " + Math.ceil(duration / 60) + " minutes long, which is more than your credits cover." });
     await ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", audio]);
     const b64 = fs.readFileSync(audio).toString("base64");
-    const moments = cleanMoments(await askGemini(b64, duration, count, maxLen), duration, count, maxLen);
+    const reel = body.mode === "reel";
+    const answer = await askGemini(b64, duration, count, maxLen, reel);
+    if (reel) return json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), reel: cleanReel(answer, duration, maxLen) });
+    const moments = cleanMoments(answer, duration, count, maxLen);
     if (!moments.length) return json(res, 422, { error: "No clear moments were found in this video." });
     json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), moments });
   } catch (e) {
@@ -179,11 +219,37 @@ function readBody(req) {
   });
 }
 
+// Cuts one piece, or several pieces joined into one video. All pieces use identical settings so joining is lossless.
+async function cutParts(src, out, parts, vertical) {
+  const enc = ["-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-movflags", "+faststart"];
+  const vf = ["-vf", (vertical ? "crop=ih*9/16:ih,scale=720:1280," : "scale=trunc(iw/2)*2:trunc(ih/2)*2,") + "setsar=1"];
+  if (parts.length === 1) {
+    await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, "-t", String(parts[0].end - parts[0].start), ...vf, ...enc, out]);
+    return;
+  }
+  const dir = path.dirname(out), list = [];
+  for (let i = 0; i < parts.length; i++) {
+    const f = path.join(dir, "part" + i + ".mp4");
+    await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, "-t", String(parts[i].end - parts[i].start), ...vf, ...enc, f]);
+    list.push("file '" + f + "'");
+  }
+  fs.writeFileSync(path.join(dir, "list.txt"), list.join("\n"));
+  await ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", path.join(dir, "list.txt"), "-c", "copy", "-movflags", "+faststart", out]);
+}
+
+function readParts(body) {
+  let parts = Array.isArray(body.parts) && body.parts.length
+    ? body.parts.slice(0, 8).map(p => ({ start: Number(p.start), end: Number(p.end) }))
+    : [{ start: Number(body.start), end: Number(body.end) }];
+  if (parts.some(p => !(p.start >= 0) || !(p.end > p.start))) return null;
+  if (parts.reduce((t, p) => t + (p.end - p.start), 0) > MAX_CLIP_SECONDS + 1) return null;
+  return parts;
+}
+
 async function cut(req, res) {
   const body = await readBody(req);
-  const start = Number(body.start), end = Number(body.end);
-  if (!(start >= 0) || !(end > start)) return json(res, 400, { error: "Give a start and end time in seconds." });
-  if (end - start > MAX_CLIP_SECONDS) return json(res, 400, { error: "A clip can be at most 3 minutes." });
+  const parts = readParts(body);
+  if (!parts) return json(res, 400, { error: "Give valid start and end times. A clip can be at most 3 minutes in total." });
   if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." });
   running++;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clip-"));
@@ -191,9 +257,7 @@ async function cut(req, res) {
     const src = path.join(dir, "source");
     const out = path.join(dir, "clip.mp4");
     await download(String(body.url || ""), src);
-    const vf = body.vertical ? ["-vf", "crop=ih*9/16:ih,scale=720:1280"] : [];
-    await ffmpeg(["-y", "-ss", String(start), "-i", src, "-t", String(end - start), ...vf,
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-movflags", "+faststart", out]);
+    await cutParts(src, out, parts, body.vertical === true);
     const stat = fs.statSync(out);
     res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size });
     fs.createReadStream(out).pipe(res).on("close", () => fs.rmSync(dir, { recursive: true, force: true }));
@@ -218,4 +282,4 @@ const server = http.createServer(async (req, res) => {
 });
 if (require.main === module) server.listen(PORT, () => console.log("Clips server on " + PORT));
 
-module.exports = { cleanMoments };
+module.exports = { cleanMoments, cleanReel, cutParts };
