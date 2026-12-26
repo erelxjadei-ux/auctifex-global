@@ -1457,3 +1457,7 @@ a { color: var(--accent); }
 .clip-tags { color: var(--accent); word-break: break-word; }
 .clip-out { display: grid; gap: 8px; }
 .clip-out a.th-btn { text-align: center; text-decoration: none; }
+
+/* Mode picker */
+.mode-picker { display: grid; gap: 6px; margin: 4px 0 14px; }
+.mode-picker .th-size { flex: 1; }

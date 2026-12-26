@@ -26,7 +26,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=23">
+  <link rel="stylesheet" href="style.css?v=24">
   <script src="theme.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -145,6 +145,7 @@
     </nav>
 
     <section id="dashPanel" class="dash hidden">
+      <div class="mode-picker"></div>
       <div class="dash-hello">
         <h2 id="dashTitle">Welcome to AUCTIFEX</h2>
         <p id="dashSub">Write, polish and track your work with AI.</p>
@@ -550,6 +551,9 @@
     <button type="button" id="settingsLogout" class="secondary-btn">Log out</button>
     <p id="settingsMessage" class="message" aria-live="polite"></p>
 
+    <h3>Your mode</h3>
+    <div class="mode-picker"></div>
+
     <h3>Theme</h3>
     <p class="welcome-description">Change colours, font, roundness and text size.</p>
     <button type="button" id="settingsTheme" class="secondary-btn">Theme &amp; colours</button>
@@ -668,7 +672,8 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 <script src="clips.js?v=7"></script>
+<script src="modes.js?v=1"></script>
 </body>
 </html>

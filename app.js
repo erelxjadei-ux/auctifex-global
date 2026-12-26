@@ -456,6 +456,7 @@ function clearUserData() {
 async function signedIn(user) {
   currentUser = user;
   updateAccountDisplay();
+  if (window.AucMode) AucMode.sync(user);
   await Promise.all([loadProfile(), loadBusiness(), loadReminders(), loadLinks()]);
   if (activeTool === "home") loadDash();
 }
