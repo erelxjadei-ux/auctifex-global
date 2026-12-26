@@ -1458,6 +1458,35 @@ a { color: var(--accent); }
 .clip-out { display: grid; gap: 8px; }
 .clip-out a.th-btn { text-align: center; text-decoration: none; }
 
-/* Mode picker */
-.mode-picker { display: grid; gap: 6px; margin: 4px 0 14px; }
-.mode-picker .th-size { flex: 1; }
+/* Mode chip and first-open mode screen */
+.mode-chip { margin-left: auto; margin-right: 8px; }
+.mode-gate { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 20px; background: var(--bg); }
+.mode-gate-box { width: min(420px, 100%); display: grid; gap: 12px; text-align: center; }
+.mode-gate-box button { padding: 18px; }
+.mode-gate-box small { opacity: .75; }
+
+/* W.F 84 theme sweep: leftovers found by screenshots in light themes */
+.text-link, .back-btn { color: var(--accent); }
+.length-picker input:checked + span { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.length-picker span { border-radius: var(--r-xs, 9px); }
+.plan-badge, .pro-tag { border-color: var(--line); color: var(--muted); }
+.delete-client { border-color: var(--danger); color: var(--danger); }
+.faq summary, details > summary { color: var(--text); }
+.menu-panel { background: var(--card); color: var(--text); }
+.menu-panel button, .menu-panel a { color: var(--text); }
+.toast { background: var(--card-2); color: var(--text); }
+.stat-card, .dash-card, .dash-stat, .tool-card { background: var(--card); border-color: var(--line); color: var(--text); }
+.tool-card small { color: var(--muted); }
+.menu-btn { color: var(--accent); }
+
+/* Header: keep the brand readable next to the mode chip on narrow phones */
+@media (max-width: 480px) {
+  .site-header { gap: 6px; }
+  .brand { gap: 8px; min-width: 0; }
+  .brand img { width: 34px; height: 34px; }
+  .brand h1 { font-size: 15px; letter-spacing: 1.5px; }
+  .brand span { letter-spacing: 3px; font-size: 9px; }
+  .mode-chip { margin-left: auto; margin-right: 0; padding: 6px 8px; font-size: 11px; }
+  .site-header .header-btn { padding: 6px 8px; font-size: 11px; }
+  .menu-btn { padding: 4px 6px; }
+}

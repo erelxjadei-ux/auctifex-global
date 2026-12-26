@@ -32,6 +32,7 @@ window.Clips = (function () {
   async function find() {
     if (state.busy) return;
     var msg = $("clipsMessage");
+    if (!currentUser) { requireLogin("Log in to make clips.", "home"); return; }
     var url = $("clipsUrl").value.trim();
     if (!/^https:\/\//i.test(url)) return showMessage(msg, "Paste a full link that starts with https://");
     if (!$("clipsOwns").checked) return showMessage(msg, "Please confirm you have the right to use this video.");
@@ -156,8 +157,8 @@ window.Clips = (function () {
     box.dataset.ready = "1";
     box.innerHTML =
       '<label for="clipsUrl">Video link</label>' +
-      '<input id="clipsUrl" type="url" placeholder="https://… (direct link, Google Drive or Dropbox)" autocomplete="off">' +
-      '<p class="welcome-description">Make sure the link is public ("anyone with the link"). Videos up to 30 minutes work best with clear speech, such as sermons, podcasts and lectures.</p>' +
+      '<input id="clipsUrl" type="url" placeholder="https://… (Drive, Dropbox, YouTube, TikTok…)" autocomplete="off">' +
+      '<p class="welcome-description">Works with Google Drive, Dropbox and direct video links. Make sure the link is public ("anyone with the link"). YouTube, TikTok, Instagram, Facebook and X links also work but are <b>experimental</b> and may be blocked by the site. Videos up to 30 minutes work best, with clear speech such as sermons, podcasts and lectures.</p><p id="clipsSocialNote" class="message hidden">Experimental: this site sometimes blocks downloads. If it fails, use a Google Drive link instead.</p>' +
       '<label>What do you want?</label>' +
       '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsMode" value="reel" checked hidden>Highlights reel</label><label class="th-size"><input type="radio" name="clipsMode" value="clips" hidden>Separate clips</label></div>' +
       '<p id="clipsModeHelp" class="welcome-description">One short video made from the best parts of your video, joined together.</p>' +
@@ -167,6 +168,10 @@ window.Clips = (function () {
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
       '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsResults"></div>';
     $("clipsFind").addEventListener("click", find);
+    $("clipsUrl").addEventListener("input", function () {
+      var social = /^https?:\/\/([^\/]+\.)?(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com)(\/|$)/i.test($("clipsUrl").value.trim());
+      $("clipsSocialNote").classList.toggle("hidden", !social);
+    });
     box.querySelectorAll('input[name="clipsMode"]').forEach(function (r) {
       r.addEventListener("change", function () {
         box.querySelectorAll(".th-sizes .th-size").forEach(function (l) { l.classList.toggle("on", l.contains(r) ? r.checked : !r.checked); });
@@ -186,5 +191,6 @@ window.Clips = (function () {
     });
   }
 
+  setTimeout(function () { var p = document.getElementById("clipsPanel"); if (p && !p.classList.contains("hidden")) mount(); }, 0);
   return { mount: mount };
 })();

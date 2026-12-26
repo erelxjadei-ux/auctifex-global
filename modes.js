@@ -1,45 +1,31 @@
-// AUCTIFEX modes (W.F 83): Creator, Freelancer or Both. Decides which tools are shown.
+// AUCTIFEX modes (W.F 84): Creator or Freelancer. Decides which tools are shown.
 window.AucMode = (function () {
   var KEY = "auc_mode";
   var MODES = {
-    creator: { label: "Creator", tools: ["home", "social", "clips"], hint: "Social posts and Clips." },
-    freelancer: { label: "Freelancer", tools: ["home", "bio", "proposal", "clients"], hint: "Bio, Proposals and Clients." },
-    both: { label: "Both", tools: ["home", "social", "bio", "proposal", "clips", "clients"], hint: "Everything." }
+    creator: { label: "Creator", tools: ["home", "social", "clips"] },
+    freelancer: { label: "Freelancer", tools: ["home", "bio", "proposal", "clients"] }
   };
 
   function saved() { try { var m = localStorage.getItem(KEY); return MODES[m] ? m : ""; } catch (e) { return ""; } }
-  function current() { return saved() || "both"; }
-
-  function toolOf(el) { return el.dataset.tool || el.dataset.open || (el.dataset.viewOpen === "clips" ? "clips" : ""); }
+  function toolOf(el) { return el.dataset.tool || el.dataset.open || ""; }
 
   function apply() {
-    var allowed = MODES[current()].tools;
-    var tabs = document.querySelectorAll(".tool-tab"), shown = 0;
-    tabs.forEach(function (t) {
+    var mode = saved();
+    var gate = document.getElementById("modeGate"), chip = document.getElementById("modeChip");
+    if (gate) gate.classList.toggle("hidden", !!mode);
+    if (!mode) { if (chip) chip.textContent = "Mode"; return; }
+    var allowed = MODES[mode].tools, shown = 0;
+    document.querySelectorAll(".tool-tab").forEach(function (t) {
       var show = allowed.indexOf(toolOf(t)) !== -1;
       t.classList.toggle("hidden", !show);
       if (show) shown++;
     });
     var bar = document.querySelector(".tool-tabs");
     if (bar) bar.style.gridTemplateColumns = "repeat(" + Math.max(shown, 1) + ", minmax(0, 1fr))";
-    document.querySelectorAll(".tool-card").forEach(function (c) {
-      c.classList.toggle("hidden", allowed.indexOf(toolOf(c)) === -1);
-    });
-    // If the open tool was hidden by the new mode, go back to Home
+    document.querySelectorAll(".tool-card").forEach(function (c) { c.classList.toggle("hidden", allowed.indexOf(toolOf(c)) === -1); });
+    if (chip) chip.textContent = MODES[mode].label + " ⇄";
+    // If the open tool is not part of this mode, go back to Home
     if (typeof activeTool !== "undefined" && allowed.indexOf(activeTool) === -1 && typeof selectTool === "function") selectTool("home");
-    renderPickers();
-  }
-
-  function renderPickers() {
-    var has = !!saved(), cur = current();
-    document.querySelectorAll(".mode-picker").forEach(function (box) {
-      box.innerHTML =
-        '<p class="th-kicker">' + (has ? "Your mode" : "What do you do?") + "</p>" +
-        '<div class="th-sizes">' + Object.keys(MODES).map(function (k) {
-          return '<button type="button" class="th-size' + (has && k === cur ? " on" : "") + '" data-mode="' + k + '">' + MODES[k].label + "</button>";
-        }).join("") + "</div>" +
-        '<p class="welcome-description">' + (has ? MODES[cur].hint + " Change this any time." : "Pick one to show only the tools you need. Until then, you see everything.") + "</p>";
-    });
   }
 
   function remember(mode) {
@@ -63,10 +49,18 @@ window.AucMode = (function () {
   }
 
   document.addEventListener("click", function (e) {
-    var b = e.target.closest && e.target.closest("[data-mode]");
-    if (b && b.closest(".mode-picker")) set(b.dataset.mode);
+    var t = e.target.closest && e.target.closest("[data-gate-mode], #modeChip");
+    if (!t) return;
+    if (t.id === "modeChip") {
+      var next = saved() === "creator" ? "freelancer" : "creator";
+      set(next);
+      if (typeof toast === "function") toast("Switched to " + MODES[next].label + " mode");
+      if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+    } else {
+      set(t.dataset.gateMode);
+    }
   });
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply); else apply();
-  return { set: set, current: current, sync: sync, apply: apply };
+  return { set: set, current: saved, sync: sync, apply: apply };
 })();

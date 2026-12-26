@@ -26,7 +26,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=24">
+  <link rel="stylesheet" href="style.css?v=26">
   <script src="theme.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -49,8 +49,18 @@
       <span>GLOBAL</span>
     </div>
   </div>
+  <button type="button" id="modeChip" class="secondary-btn header-btn mode-chip" aria-label="Switch between Creator and Freelancer mode">Mode</button>
   <button type="button" id="headerBtn" class="secondary-btn header-btn">Log in</button>
 </header>
+
+<div id="modeGate" class="mode-gate hidden" role="dialog" aria-modal="true" aria-label="Choose your mode">
+  <div class="mode-gate-box">
+    <h2>What do you do?</h2>
+    <p class="welcome-description">Pick one and AUCTIFEX shows the tools you need. You can switch any time from the top of the screen.</p>
+    <button type="button" class="primary-btn" data-gate-mode="creator">Creator<br><small>Social posts and Clips</small></button>
+    <button type="button" class="secondary-btn" data-gate-mode="freelancer">Freelancer<br><small>Bio, Proposals and Clients</small></button>
+  </div>
+</div>
 
 <div id="menuOverlay" class="menu-overlay hidden">
   <aside class="menu-panel" aria-label="Menu">
@@ -134,7 +144,7 @@
         <span class="tab-icon">📄</span>
         <span>Proposals</span>
       </button>
-      <button type="button" class="tool-tab" data-view-open="clips">
+      <button type="button" class="tool-tab" data-tool="clips">
         <span class="tab-icon">🎬</span>
         <span>Clips</span>
       </button>
@@ -145,7 +155,6 @@
     </nav>
 
     <section id="dashPanel" class="dash hidden">
-      <div class="mode-picker"></div>
       <div class="dash-hello">
         <h2 id="dashTitle">Welcome to AUCTIFEX</h2>
         <p id="dashSub">Write, polish and track your work with AI.</p>
@@ -183,7 +192,7 @@
         <button type="button" class="tool-card" data-open="social"><span class="tool-ico">in</span><strong>Social Media Studio</strong><small>Posts, threads and captions</small></button>
         <button type="button" class="tool-card" data-open="bio"><span class="tool-ico">👤</span><strong>Bio Optimizer</strong><small>Sharper profiles that get noticed</small></button>
         <button type="button" class="tool-card" data-open="proposal"><span class="tool-ico">📄</span><strong>Proposal Writer</strong><small>Win more client work</small></button>
-        <button type="button" class="tool-card" data-view-open="clips"><span class="tool-ico">🎬</span><strong>Clips</strong><small>Turn long videos into short clips</small></button>
+        <button type="button" class="tool-card" data-open="clips"><span class="tool-ico">🎬</span><strong>Clips</strong><small>Turn long videos into short clips</small></button>
         <button type="button" class="tool-card" data-open="clients"><span class="tool-ico">💼</span><strong>Client Tracker</strong><small>Follow-ups and next steps</small></button>
       </div>
 
@@ -339,6 +348,13 @@
       <p id="clientMessage" class="message" aria-live="polite"></p>
       <div id="clientList" class="client-list"></div>
     </section>
+
+    <section id="clipsPanel" class="generator-panel hidden">
+      <p class="eyebrow">Clips</p>
+      <h2>Turn long videos into short clips</h2>
+      <p class="welcome-description">Paste a link to a long video. AUCTIFEX listens, picks the best moments and cuts them into short clips with a title, summary and hashtags ready to post.</p>
+      <div id="clipsStudio"></div>
+    </section>
   </section>
 
   <section id="historyView" class="workspace page hidden">
@@ -482,13 +498,6 @@
     <p id="linksMessage" class="message" aria-live="polite"></p>
   </section>
 
-  <section id="clipsView" class="workspace page hidden">
-    <button type="button" class="text-link back-btn">← Back</button>
-    <h2>Clips</h2>
-    <p class="welcome-description">Paste a link to a long video. AUCTIFEX listens, picks the best moments and cuts them into short clips with a title, summary and hashtags ready to post.</p>
-    <div id="clipsStudio"></div>
-  </section>
-
   <section id="themeView" class="workspace page hidden">
     <button type="button" class="text-link back-btn">← Back</button>
     <h2>Theme &amp; colours</h2>
@@ -550,9 +559,6 @@
     </form>
     <button type="button" id="settingsLogout" class="secondary-btn">Log out</button>
     <p id="settingsMessage" class="message" aria-live="polite"></p>
-
-    <h3>Your mode</h3>
-    <div class="mode-picker"></div>
 
     <h3>Theme</h3>
     <p class="welcome-description">Change colours, font, roundness and text size.</p>
@@ -672,8 +678,8 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=24"></script>
-<script src="clips.js?v=7"></script>
-<script src="modes.js?v=1"></script>
+<script src="app.js?v=25"></script>
+<script src="clips.js?v=10"></script>
+<script src="modes.js?v=2"></script>
 </body>
 </html>

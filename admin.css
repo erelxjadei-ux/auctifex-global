@@ -4,8 +4,8 @@
 .gate input { width: 100%; }
 .a-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 12px; position: sticky; top: 0; background: var(--black); z-index: 5; }
 .a-tabs button { flex: 0 0 auto; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); position: relative; }
-.a-tabs button.on { background: var(--white); color: #000; border-color: var(--white); }
-.a-tabs .dot { position: absolute; top: -4px; right: -2px; background: var(--danger); color: #000; font-size: 10px; min-width: 16px; height: 16px; border-radius: 8px; line-height: 16px; text-align: center; }
+.a-tabs button.on { background: var(--white); color: var(--bg); border-color: var(--white); }
+.a-tabs .dot { position: absolute; top: -4px; right: -2px; background: var(--danger); color: var(--bg); font-size: 10px; min-width: 16px; height: 16px; border-radius: 8px; line-height: 16px; text-align: center; }
 .tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .tile { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
 .tile b { display: block; font-size: 22px; margin-top: 4px; overflow-wrap: anywhere; }
@@ -40,7 +40,7 @@ button.tile:active { background: var(--panel-light); }
 .bar { width: 100%; background: var(--silver); border-radius: 3px 3px 0 0; min-height: 1px; }
 .bar-col small { font-size: 9px; color: var(--muted); margin-top: 2px; }
 .chip.pick { background: none; cursor: pointer; padding: 6px 12px; font-size: 13px; }
-.chip.pick.on { background: var(--white); color: #000; border-color: var(--white); }
+.chip.pick.on { background: var(--white); color: var(--bg); border-color: var(--white); }
 .filters { margin: 10px 0; }
 .f-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--border); }
 .f-row:first-of-type { border-top: 0; }

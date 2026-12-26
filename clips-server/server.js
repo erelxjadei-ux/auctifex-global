@@ -80,6 +80,97 @@ function ffmpeg(args) {
   });
 }
 
+// ---- Getting the video: direct links, or (experimental) YouTube, TikTok, Instagram and similar via yt-dlp ----
+const SOCIAL_HOST = /(^|\.)(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com)$/i;
+const CACHE_DIR = path.join(os.tmpdir(), "clips-cache");
+const CACHE_MINUTES = 30;
+const CACHE_MAX_BYTES = 3 * 1024 * 1024 * 1024;
+const inflight = new Map();
+fs.mkdirSync(CACHE_DIR, { recursive: true });
+
+function friendlyYtError(text) {
+  const t = String(text || "");
+  if (/does not pass filter|duration/i.test(t)) return "That video is longer than 30 minutes. Please use a shorter one.";
+  if (/File is larger than|max-filesize/i.test(t)) return "That video file is too large.";
+  if (/Sign in|login|log in|cookies|bot|429|403|blocked|confirm you/i.test(t)) return "That site blocked the download. This feature is experimental. Please try a Google Drive link or another source.";
+  if (/private|unavailable|removed|not available|does not exist|404/i.test(t)) return "That video is private or no longer available.";
+  if (/Unsupported URL/i.test(t)) return "That kind of link is not supported.";
+  return "Could not get that video from the link. This feature is experimental. Please try a Google Drive link instead.";
+}
+
+function runYtDlp(url, dir) {
+  return new Promise((resolve, reject) => {
+    const args = ["--no-playlist", "--no-warnings", "--max-filesize", "1500M", "--match-filters", "duration <= 1800",
+      "-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4",
+      "--socket-timeout", "30", "--retries", "2", "--js-runtimes", "node", "--remote-components", "ejs:github",
+      "-o", path.join(dir, "dl.%(ext)s"), url];
+    const p = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    p.stderr.on("data", d => { err = (err + d).slice(-3000); });
+    const timer = setTimeout(() => p.kill("SIGKILL"), 6 * 60 * 1000);
+    p.on("error", () => { clearTimeout(timer); reject(new Error("The video downloader is not available on the server.")); });
+    p.on("close", code => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(friendlyYtError(err)));
+      const f = fs.readdirSync(dir).find(n => n.startsWith("dl."));
+      f ? resolve(path.join(dir, f)) : reject(new Error(friendlyYtError(err)));
+    });
+  });
+}
+
+async function fetchInto(rawUrl, dest) {
+  let u;
+  try { u = new URL(rawUrl); } catch { throw new Error("That link is not valid."); }
+  if (u.protocol !== "https:") throw new Error("Only https links are allowed.");
+  if (SOCIAL_HOST.test(u.hostname)) {
+    const tmp = path.dirname(dest);
+    const file = await runYtDlp(u.toString(), tmp);
+    fs.renameSync(file, dest);
+    return;
+  }
+  await download(rawUrl, dest);
+}
+
+// Downloads once and keeps the file for a while, so finding moments and cutting clips do not fetch the video twice
+async function getSource(rawUrl) {
+  const key = crypto.createHash("sha1").update(String(rawUrl)).digest("hex");
+  const dir = path.join(CACHE_DIR, key), file = path.join(dir, "source");
+  if (fs.existsSync(file) && Date.now() - fs.statSync(file).mtimeMs < CACHE_MINUTES * 60000) {
+    fs.utimesSync(file, new Date(), new Date());
+    return file;
+  }
+  if (inflight.has(key)) return inflight.get(key);
+  const job = (async () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    try { await impl.fetchInto(rawUrl, file); return file; }
+    catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+  })();
+  inflight.set(key, job);
+  try { return await job; } finally { inflight.delete(key); }
+}
+
+function cleanCache() {
+  try {
+    const items = fs.readdirSync(CACHE_DIR).map(n => {
+      const d = path.join(CACHE_DIR, n), f = path.join(d, "source");
+      let st = null; try { st = fs.statSync(f); } catch {}
+      return { d, mtime: st ? st.mtimeMs : 0, size: st ? st.size : 0 };
+    });
+    const now = Date.now();
+    let total = 0;
+    for (const it of items) { if (now - it.mtime > CACHE_MINUTES * 60000 && !inflight.size) fs.rmSync(it.d, { recursive: true, force: true }); else total += it.size; }
+    if (total > CACHE_MAX_BYTES) {
+      for (const it of items.filter(i => fs.existsSync(i.d)).sort((a, b) => a.mtime - b.mtime)) {
+        fs.rmSync(it.d, { recursive: true, force: true }); total -= it.size;
+        if (total <= CACHE_MAX_BYTES) break;
+      }
+    }
+  } catch {}
+}
+if (require.main === module) setInterval(cleanCache, 5 * 60000).unref();
+const impl = { fetchInto };
+
 function probeSeconds(file) {
   return new Promise((resolve, reject) => {
     const p = spawn("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
@@ -254,9 +345,8 @@ async function analyze(req, res) {
   running++;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "an-"));
   try {
-    const src = path.join(dir, "source");
     const audio = path.join(dir, "audio.mp3");
-    await download(String(body.url || ""), src);
+    const src = await getSource(String(body.url || ""));
     const duration = await probeSeconds(src);
     if (duration > MAX_SOURCE_SECONDS) return json(res, 400, { error: "Videos can be at most 30 minutes." });
     if (Math.ceil(duration / 60) > maxMinutes) return json(res, 400, { error: "This video is " + Math.ceil(duration / 60) + " minutes long, which is more than your credits cover." });
@@ -349,9 +439,8 @@ async function cut(req, res) {
   running++;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clip-"));
   try {
-    const src = path.join(dir, "source");
     const out = path.join(dir, "clip.mp4");
-    await download(String(body.url || ""), src);
+    const src = await getSource(String(body.url || ""));
     await cutParts(src, out, parts, body.vertical === true, body.captions === true);
     const stat = fs.statSync(out);
     res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size });
@@ -377,4 +466,4 @@ const server = http.createServer(async (req, res) => {
 });
 if (require.main === module) server.listen(PORT, () => console.log("Clips server on " + PORT));
 
-module.exports = { cleanMoments, cleanReel, cutParts };
+module.exports = { cleanMoments, cleanReel, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST };

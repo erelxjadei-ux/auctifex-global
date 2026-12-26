@@ -116,7 +116,7 @@ let reminderCache = [];
 let linksCache = []; // every linked account: { id, platform, handle }
 let editingLink = null;
 let editingId = null;
-const APP_VERSION = "26 Dec 2026, build 17 (clips)";
+const APP_VERSION = "27 Dec 2026, build 18 (modes, links)";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -163,8 +163,8 @@ try {
 }
 
 // ---------- Pages ----------
-const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders", "accounts", "theme", "clips"];
-const NEEDS_LOGIN = ["history", "business", "settings", "reminders", "accounts", "clips"];
+const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders", "accounts", "theme"];
+const NEEDS_LOGIN = ["history", "business", "settings", "reminders", "accounts"];
 const viewElement = view => $(view === "home" ? "workspaceView" : view + "View");
 
 function showView(view) {
@@ -184,7 +184,6 @@ function showView(view) {
   if (view === "business") fillBusinessForm();
   if (view === "plans") updateAccountDisplay();
   if (view === "settings") fillSettings();
-  if (view === "clips" && window.Clips) Clips.mount();
   if (view === "theme" && window.AucTheme) AucTheme.mount($("themeStudio"));
   if (view === "reminders") loadReminders();
   if (view === "accounts") { loadLinks(); $("accountsLock").classList.toggle("hidden", hasPostPro()); }
@@ -744,7 +743,7 @@ function updatePlatformOptions() {
 }
 
 function selectTool(tool) {
-  if (!["home", "social", "bio", "proposal", "clients"].includes(tool)) return;
+  if (!["home", "social", "bio", "proposal", "clients", "clips"].includes(tool)) return;
 
   activeTool = tool;
 
@@ -754,10 +753,18 @@ function selectTool(tool) {
 
   const isClients = tool === "clients";
   const isHome = tool === "home";
+  const isClips = tool === "clips";
 
   $("dashPanel").classList.toggle("hidden", !isHome);
-  $("generatorPanel").classList.toggle("hidden", isClients || isHome);
+  $("generatorPanel").classList.toggle("hidden", isClients || isHome || isClips);
   $("clientPanel").classList.toggle("hidden", !isClients);
+  $("clipsPanel").classList.toggle("hidden", !isClips);
+
+  if (isClips) {
+    if (window.Clips) Clips.mount();
+    updateAccountDisplay();
+    return;
+  }
 
   if (isHome) {
     updateAccountDisplay();
@@ -2317,7 +2324,7 @@ $("statClients").addEventListener("click", () => selectTool("clients"));
 $("statPosts").addEventListener("click", () => go(currentUser ? "reminders" : "auth"));
 
 // ---------- Settings ----------
-const START_TOOLS = ["home", "social", "bio", "proposal", "clients"];
+const START_TOOLS = ["home", "social", "bio", "proposal", "clients", "clips"];
 function startPref() {
   try {
     const saved = localStorage.getItem("auc_start");
