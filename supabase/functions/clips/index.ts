@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
       const r = await fetch(server + "/cut", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": key },
-        body: JSON.stringify({ url: source, start, end, parts: Array.isArray(body.parts) ? body.parts.slice(0, 8) : undefined, vertical: body.vertical === true }),
+        body: JSON.stringify({ url: source, start, end, parts: Array.isArray(body.parts) ? body.parts.slice(0, 8) : undefined, lines: Array.isArray(body.lines) ? body.lines.slice(0, 120) : undefined, captions: body.captions === true, vertical: body.vertical === true }),
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));

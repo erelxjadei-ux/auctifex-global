@@ -97,8 +97,51 @@ const MAX_SOURCE_SECONDS = 30 * 60;
 
 function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
 
+// Finds quiet gaps so clips can start and end between sentences, not in the middle of one
+function detectSilences(file) {
+  return new Promise(resolve => {
+    const p = spawn("ffmpeg", ["-i", file, "-af", "silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    p.stderr.on("data", d => { err += d; });
+    p.on("error", () => resolve([]));
+    p.on("close", () => {
+      const out = []; let cur = null;
+      for (const line of err.split("\n")) {
+        const a = line.match(/silence_start: (-?[\d.]+)/), b = line.match(/silence_end: ([\d.]+)/);
+        if (a) cur = Math.max(0, parseFloat(a[1]));
+        if (b && cur !== null) { out.push({ start: cur, end: parseFloat(b[1]) }); cur = null; }
+      }
+      resolve(out);
+    });
+  });
+}
+
+function snapStart(t, sil) { // move the start to just before speech begins
+  let best = null;
+  for (const s of sil) { const d = Math.abs(s.end - t); if (d <= 2 && (!best || d < best.d)) best = { d, v: s.end }; }
+  return best ? Math.max(0, best.v - 0.15) : t;
+}
+function snapEnd(t, sil, duration) { // move the end to just after a sentence finishes
+  let best = null;
+  for (const s of sil) { const d = Math.abs(s.start - t); if (d <= 2 && (!best || d < best.d)) best = { d, v: s.start }; }
+  return Math.min(duration, best ? best.v + 0.3 : t);
+}
+
+function cleanLines(list, start, end) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const l of list.slice(0, 120)) {
+    let a = Number(l.start), b = Number(l.end);
+    const text = String(l.text || "").replace(/[\r\n]+/g, " ").trim().slice(0, 90);
+    if (!text || !(a >= 0) || !(b > a)) continue;
+    if (b <= start || a >= end) continue;
+    out.push({ start: Math.max(a, start), end: Math.min(b, end), text });
+  }
+  return out.slice(0, 60);
+}
+
 // Turns the model's answer into safe, sorted, non-overlapping moments
-function cleanMoments(raw, duration, count, maxLen) {
+function cleanMoments(raw, duration, count, maxLen, sil = []) {
   let list;
   try { list = JSON.parse(raw); } catch { const m = String(raw).match(/\[[\s\S]*\]/); try { list = m && JSON.parse(m[0]); } catch { list = null; } }
   if (list && !Array.isArray(list) && Array.isArray(list.moments)) list = list.moments;
@@ -107,11 +150,13 @@ function cleanMoments(raw, duration, count, maxLen) {
   for (const m of list) {
     let start = Number(m.start), end = Number(m.end);
     if (!(start >= 0) || !(end > start) || start >= duration) continue;
+    start = snapStart(start, sil); end = snapEnd(Math.min(end, duration), sil, duration);
     end = Math.min(end, duration, start + maxLen);
     if (end - start < 8) continue;
     if (out.some(o => start < o.end && end > o.start)) continue;
     out.push({
-      start: Math.round(start), end: Math.round(end),
+      start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10,
+      lines: cleanLines(m.lines, start, end),
       title: String(m.title || "").slice(0, 90),
       summary: String(m.summary || "").slice(0, 300),
       tags: (Array.isArray(m.tags) ? m.tags : []).map(t => String(t).replace(/[^\p{L}\p{N}_]/gu, "")).filter(Boolean).slice(0, 8),
@@ -122,7 +167,7 @@ function cleanMoments(raw, duration, count, maxLen) {
   return out.slice(0, count).sort((a, b) => a.start - b.start);
 }
 
-function cleanReel(raw, duration, maxLen) {
+function cleanReel(raw, duration, maxLen, sil = []) {
   let r;
   try { r = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
   if (Array.isArray(r)) r = r[0];
@@ -131,18 +176,18 @@ function cleanReel(raw, duration, maxLen) {
   for (const p of r.parts.slice().sort((a, b) => Number(a.start) - Number(b.start))) {
     let start = Number(p.start), end = Number(p.end);
     if (!(start >= 0) || !(end > start) || start >= duration) continue;
-    end = Math.min(end, duration);
+    start = snapStart(start, sil); end = snapEnd(Math.min(end, duration), sil, duration);
     if (end - start < 3) continue;
     if (parts.length && start < parts[parts.length - 1].end) start = parts[parts.length - 1].end;
     if (end - start < 3) continue;
-    parts.push({ start: Math.round(start), end: Math.round(end) });
+    parts.push({ start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10, lines: p.lines });
   }
   let total = 0; const kept = [];
   for (const p of parts.slice(0, 8)) {
     const room = maxLen - total;
     if (room < 3) break;
     const len = Math.min(p.end - p.start, room);
-    kept.push({ start: p.start, end: p.start + len });
+    kept.push({ start: p.start, end: p.start + len, lines: cleanLines(p.lines, p.start, p.start + len) });
     total += len;
   }
   if (!kept.length || total < 8) throw new Error("No clear highlights were found in this video.");
@@ -159,17 +204,17 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
     "Listen and pick 3 to 6 of the most interesting short moments from different places in the recording, in the order they happen. " +
     "Each moment must start at the beginning of a sentence and end at the end of one, and be between 5 and 25 seconds. " +
     "Together they must add up to about " + maxLen + " seconds and never more. They must not overlap. Give start and end in seconds from the beginning. " +
-    "Reply with only a JSON object: {\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"parts\":[{\"start\":number,\"end\":number}]}. " +
+    "Reply with only a JSON object: {\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"parts\":[{\"start\":number,\"end\":number,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}]}. Each part's lines must cover everything spoken in that part, in order, with times in seconds from the beginning of the recording. " +
     "Write the title, summary and tags in the language spoken in the recording." :
     "You are an editor making short social media clips from this recording (" + mmss(duration) + " long). " +
     "Listen to it and pick the " + count + " most interesting, shareable moments: strong opinions, stories, surprising facts, useful tips, emotional or funny moments. " +
     "Each clip must start at the beginning of a thought and end at the end of one, be between 20 and " + maxLen + " seconds, and must not overlap another. " +
     "Give start and end in seconds from the beginning of the recording. " +
-    "Reply with only a JSON array. Each item: {\"start\":number,\"end\":number,\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"score\":1-10 how likely it is to do well}. " +
+    "Reply with only a JSON array. Each item: {\"start\":number,\"end\":number,\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"score\":1-10 how likely it is to do well,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}. The lines must cover everything spoken in that clip, in order, with times in seconds from the beginning of the recording. " +
     "Write the title, summary and tags in the language spoken in the recording.";
   const payload = JSON.stringify({
     contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mp3", data: audioB64 } }, { text: prompt }] }],
-    generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 4096 }
+    generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 8192 }
   });
   // If one model is busy, wait briefly, retry, then fall back to the next model
   const models = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter(m => m !== GEMINI_MODEL)];
@@ -218,9 +263,9 @@ async function analyze(req, res) {
     await ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", audio]);
     const b64 = fs.readFileSync(audio).toString("base64");
     const reel = body.mode === "reel";
-    const answer = await askGemini(b64, duration, count, maxLen, reel);
-    if (reel) return json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), reel: cleanReel(answer, duration, maxLen) });
-    const moments = cleanMoments(answer, duration, count, maxLen);
+    const [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel), detectSilences(audio)]);
+    if (reel) return json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), reel: cleanReel(answer, duration, maxLen, sil) });
+    const moments = cleanMoments(answer, duration, count, maxLen, sil);
     if (!moments.length) return json(res, 422, { error: "No clear moments were found in this video." });
     json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), moments });
   } catch (e) {
@@ -234,23 +279,52 @@ async function analyze(req, res) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = "";
-    req.on("data", c => { data += c; if (data.length > 20000) { reject(new Error("Request too large.")); req.destroy(); } });
+    req.on("data", c => { data += c; if (data.length > 300000) { reject(new Error("Request too large.")); req.destroy(); } });
     req.on("end", () => { try { resolve(JSON.parse(data || "{}")); } catch { reject(new Error("Bad request.")); } });
   });
 }
 
+// Builds an ASS subtitle file for one piece. Times are relative to the start of the piece.
+function assTime(t) {
+  t = Math.max(0, t);
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = (t % 60).toFixed(2).padStart(5, "0");
+  return h + ":" + String(m).padStart(2, "0") + ":" + sec;
+}
+function writeAss(file, lines, offset, vertical) {
+  const w = vertical ? 720 : 1280, h = vertical ? 1280 : 720;
+  const size = vertical ? 56 : 42, marginV = vertical ? 260 : 50;
+  let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: " + w + "\nPlayResY: " + h + "\nWrapStyle: 0\n\n" +
+    "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n" +
+    "Style: Default,DejaVu Sans,"+ size +",&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,4,1,2,40,40," + marginV + ",1\n\n" +
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+  for (const l of lines) {
+    const text = String(l.text).replace(/[{}\\]/g, "").trim();
+    if (text) out += "Dialogue: 0," + assTime(l.start - offset) + "," + assTime(l.end - offset) + ",Default,,0,0,0,," + text + "\n";
+  }
+  fs.writeFileSync(file, out);
+}
+
 // Cuts one piece, or several pieces joined into one video. All pieces use identical settings so joining is lossless.
-async function cutParts(src, out, parts, vertical) {
+async function cutParts(src, out, parts, vertical, captions) {
   const enc = ["-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-movflags", "+faststart"];
-  const vf = ["-vf", (vertical ? "crop=ih*9/16:ih,scale=720:1280," : "scale=trunc(iw/2)*2:trunc(ih/2)*2,") + "setsar=1"];
+  const dir = path.dirname(out);
+  const filterFor = (p, i) => {
+    let f = (vertical ? "crop=ih*9/16:ih,scale=720:1280," : "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,") + "setsar=1";
+    if (captions && p.lines && p.lines.length) {
+      const ass = path.join(dir, "cap" + i + ".ass");
+      writeAss(ass, p.lines, p.start, vertical);
+      f += ",ass=" + ass;
+    }
+    return ["-vf", f];
+  };
   if (parts.length === 1) {
-    await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, "-t", String(parts[0].end - parts[0].start), ...vf, ...enc, out]);
+    await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, "-t", String(parts[0].end - parts[0].start), ...filterFor(parts[0], 0), ...enc, out]);
     return;
   }
-  const dir = path.dirname(out), list = [];
+  const list = [];
   for (let i = 0; i < parts.length; i++) {
     const f = path.join(dir, "part" + i + ".mp4");
-    await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, "-t", String(parts[i].end - parts[i].start), ...vf, ...enc, f]);
+    await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, "-t", String(parts[i].end - parts[i].start), ...filterFor(parts[i], i), ...enc, f]);
     list.push("file '" + f + "'");
   }
   fs.writeFileSync(path.join(dir, "list.txt"), list.join("\n"));
@@ -259,10 +333,11 @@ async function cutParts(src, out, parts, vertical) {
 
 function readParts(body) {
   let parts = Array.isArray(body.parts) && body.parts.length
-    ? body.parts.slice(0, 8).map(p => ({ start: Number(p.start), end: Number(p.end) }))
-    : [{ start: Number(body.start), end: Number(body.end) }];
+    ? body.parts.slice(0, 8).map(p => ({ start: Number(p.start), end: Number(p.end), lines: p.lines }))
+    : [{ start: Number(body.start), end: Number(body.end), lines: body.lines }];
   if (parts.some(p => !(p.start >= 0) || !(p.end > p.start))) return null;
   if (parts.reduce((t, p) => t + (p.end - p.start), 0) > MAX_CLIP_SECONDS + 1) return null;
+  for (const p of parts) p.lines = cleanLines(p.lines, p.start, p.end);
   return parts;
 }
 
@@ -277,7 +352,7 @@ async function cut(req, res) {
     const src = path.join(dir, "source");
     const out = path.join(dir, "clip.mp4");
     await download(String(body.url || ""), src);
-    await cutParts(src, out, parts, body.vertical === true);
+    await cutParts(src, out, parts, body.vertical === true, body.captions === true);
     const stat = fs.statSync(out);
     res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size });
     fs.createReadStream(out).pipe(res).on("close", () => fs.rmSync(dir, { recursive: true, force: true }));

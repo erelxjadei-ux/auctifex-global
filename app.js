@@ -116,7 +116,7 @@ let reminderCache = [];
 let linksCache = []; // every linked account: { id, platform, handle }
 let editingLink = null;
 let editingId = null;
-const APP_VERSION = "26 Dec 2026, build 16 (themes)";
+const APP_VERSION = "26 Dec 2026, build 17 (clips)";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
