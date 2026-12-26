@@ -26,7 +26,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=21">
+  <link rel="stylesheet" href="style.css?v=22">
   <script src="theme.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -63,6 +63,7 @@
       <button type="button" data-view="history">History</button>
       <button type="button" data-view="business">Business profile</button>
       <button type="button" data-view="plans">Plans &amp; credits</button>
+      <button type="button" data-view="clips">Clips</button>
       <button type="button" data-view="reminders">Scheduled posts</button>
       <button type="button" data-view="accounts">My accounts</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
@@ -178,6 +179,7 @@
         <button type="button" class="tool-card" data-open="social"><span class="tool-ico">in</span><strong>Social Media Studio</strong><small>Posts, threads and captions</small></button>
         <button type="button" class="tool-card" data-open="bio"><span class="tool-ico">👤</span><strong>Bio Optimizer</strong><small>Sharper profiles that get noticed</small></button>
         <button type="button" class="tool-card" data-open="proposal"><span class="tool-ico">📄</span><strong>Proposal Writer</strong><small>Win more client work</small></button>
+        <button type="button" class="tool-card" data-view-open="clips"><span class="tool-ico">🎬</span><strong>Clips</strong><small>Turn long videos into short clips</small></button>
         <button type="button" class="tool-card" data-open="clients"><span class="tool-ico">💼</span><strong>Client Tracker</strong><small>Follow-ups and next steps</small></button>
       </div>
 
@@ -476,6 +478,13 @@
     <p id="linksMessage" class="message" aria-live="polite"></p>
   </section>
 
+  <section id="clipsView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>Clips</h2>
+    <p class="welcome-description">Paste a link to a long video. AUCTIFEX listens, picks the best moments and cuts them into short clips with a title, summary and hashtags ready to post.</p>
+    <div id="clipsStudio"></div>
+  </section>
+
   <section id="themeView" class="workspace page hidden">
     <button type="button" class="text-link back-btn">← Back</button>
     <h2>Theme &amp; colours</h2>
@@ -656,6 +665,7 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=21"></script>
+<script src="app.js?v=22"></script>
+<script src="clips.js?v=1"></script>
 </body>
 </html>

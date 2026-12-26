@@ -1450,3 +1450,10 @@ a { color: var(--accent); }
 .tool-card { color: var(--text); }
 .tool-ico { background: linear-gradient(135deg, var(--accent-hi), var(--accent-lo)); color: var(--on-accent); border-radius: var(--r-sm, 12px); }
 .toast, .offline-bar { background: var(--card-2); color: var(--text); border: 1px solid var(--line); box-shadow: 0 8px 24px var(--shadow, transparent); }
+
+/* Clips */
+.clip-card { padding: 16px; margin-top: 12px; border-radius: var(--radius, 22px); background: var(--card); border: 1px solid var(--line); display: grid; gap: 8px; }
+.clip-card video { width: 100%; border-radius: var(--r-sm, 14px); background: var(--bg); }
+.clip-tags { color: var(--accent); word-break: break-word; }
+.clip-out { display: grid; gap: 8px; }
+.clip-out a.th-btn { text-align: center; text-decoration: none; }

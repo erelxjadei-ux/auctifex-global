@@ -146,6 +146,7 @@ async function analyze(req, res) {
   const body = await readBody(req);
   const count = Math.max(1, Math.min(6, parseInt(body.count, 10) || 3));
   const maxLen = Math.max(20, Math.min(MAX_CLIP_SECONDS, parseInt(body.maxSeconds, 10) || 60));
+  const maxMinutes = Math.max(1, Math.min(30, parseInt(body.maxMinutes, 10) || 30));
   if (!GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." });
   if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." });
   running++;
@@ -156,6 +157,7 @@ async function analyze(req, res) {
     await download(String(body.url || ""), src);
     const duration = await probeSeconds(src);
     if (duration > MAX_SOURCE_SECONDS) return json(res, 400, { error: "Videos can be at most 30 minutes." });
+    if (Math.ceil(duration / 60) > maxMinutes) return json(res, 400, { error: "This video is " + Math.ceil(duration / 60) + " minutes long, which is more than your credits cover." });
     await ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", audio]);
     const b64 = fs.readFileSync(audio).toString("base64");
     const moments = cleanMoments(await askGemini(b64, duration, count, maxLen), duration, count, maxLen);

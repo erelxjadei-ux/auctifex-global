@@ -163,8 +163,8 @@ try {
 }
 
 // ---------- Pages ----------
-const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders", "accounts", "theme"];
-const NEEDS_LOGIN = ["history", "business", "settings", "reminders", "accounts"];
+const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders", "accounts", "theme", "clips"];
+const NEEDS_LOGIN = ["history", "business", "settings", "reminders", "accounts", "clips"];
 const viewElement = view => $(view === "home" ? "workspaceView" : view + "View");
 
 function showView(view) {
@@ -184,6 +184,7 @@ function showView(view) {
   if (view === "business") fillBusinessForm();
   if (view === "plans") updateAccountDisplay();
   if (view === "settings") fillSettings();
+  if (view === "clips" && window.Clips) Clips.mount();
   if (view === "theme" && window.AucTheme) AucTheme.mount($("themeStudio"));
   if (view === "reminders") loadReminders();
   if (view === "accounts") { loadLinks(); $("accountsLock").classList.toggle("hidden", hasPostPro()); }
@@ -255,6 +256,13 @@ $("balanceClose").addEventListener("click", () => closeOverlay("balances"));
 $("balanceBuy").addEventListener("click", () => go("plans"));
 $("balances").addEventListener("click", event => {
   if (event.target === $("balances")) closeOverlay("balances");
+});
+
+document.querySelectorAll("[data-view-open]").forEach(button => {
+  button.addEventListener("click", () => {
+    if (!requireLogin("Log in to make clips.", button.dataset.viewOpen)) return;
+    go(button.dataset.viewOpen);
+  });
 });
 
 document.querySelectorAll(".menu-list [data-view]").forEach(button => {
