@@ -95,7 +95,7 @@ window.Clips = (function () {
       }
       var res = { data: await r.blob() };
       var href = URL.createObjectURL(res.data);
-      card.querySelector(".clip-out").innerHTML = '<video controls playsinline src="' + href + '"></video>' +
+      card.querySelector(".clip-out").innerHTML = '<video controls playsinline preload="auto" src="' + href + '#t=0.3"></video>' +
         '<a class="primary-btn th-btn" download="auctifex-clip-' + (+card.dataset.i + 1) + '.mp4" href="' + href + '">Download clip</a>';
       showMessage(msg, "Your clip is ready.", "success");
     } catch (e) {
