@@ -92,6 +92,7 @@ function probeSeconds(file) {
 const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 const GEMINI_BASE = process.env.GEMINI_BASE || "https://generativelanguage.googleapis.com";
+const GEMINI_FALLBACKS = (process.env.GEMINI_FALLBACKS || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",").map(x => x.trim()).filter(Boolean);
 const MAX_SOURCE_SECONDS = 30 * 60;
 
 function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
@@ -166,17 +167,33 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
     "Give start and end in seconds from the beginning of the recording. " +
     "Reply with only a JSON array. Each item: {\"start\":number,\"end\":number,\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"score\":1-10 how likely it is to do well}. " +
     "Write the title, summary and tags in the language spoken in the recording.";
-  const r = await fetch(GEMINI_BASE + "/v1beta/models/" + GEMINI_MODEL + ":generateContent", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mp3", data: audioB64 } }, { text: prompt }] }],
-      generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 4096 }
-    })
+  const payload = JSON.stringify({
+    contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mp3", data: audioB64 } }, { text: prompt }] }],
+    generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 4096 }
   });
-  if (!r.ok) throw new Error("The AI service is busy (" + r.status + "). Try again.");
-  const data = await r.json();
-  return (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+  // If one model is busy, wait briefly, retry, then fall back to the next model
+  const models = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter(m => m !== GEMINI_MODEL)];
+  let last = 0;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let r;
+      try {
+        r = await fetch(GEMINI_BASE + "/v1beta/models/" + model + ":generateContent", {
+          method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY }, body: payload
+        });
+      } catch { last = 0; continue; }
+      if (r.ok) {
+        const data = await r.json();
+        const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+        if (text) return text;
+        last = 204; break;
+      }
+      last = r.status;
+      if (![429, 500, 503, 504].includes(r.status)) break; // not a busy error: try the next model
+      await new Promise(ok => setTimeout(ok, 2500));
+    }
+  }
+  throw new Error("The AI service is busy (" + last + "). Please try again in a minute.");
 }
 
 async function analyze(req, res) {
