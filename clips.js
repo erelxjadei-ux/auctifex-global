@@ -7,8 +7,13 @@ window.Clips = (function () {
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
 
   async function failText(error) {
-    var d = await (error && error.context && error.context.json ? error.context.json().catch(function () { return null; }) : null);
-    return (d && d.error) || (error && error.message) || "Something went wrong.";
+    var ctx = error && error.context, d = null;
+    try { d = ctx && ctx.json ? await ctx.clone().json() : null; } catch (e) { d = null; }
+    if (d && d.error) return d.error;
+    var status = ctx && ctx.status;
+    if (status === 504 || status === 546 || status === 502) return "This took too long and the server stopped waiting (" + status + "). Please try again, or use a shorter video.";
+    if (status) return "The server could not finish (" + status + "). Please try again.";
+    return (error && error.message) || "Something went wrong.";
   }
 
   async function find() {

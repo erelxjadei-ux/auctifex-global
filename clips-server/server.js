@@ -174,12 +174,15 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
   // If one model is busy, wait briefly, retry, then fall back to the next model
   const models = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter(m => m !== GEMINI_MODEL)];
   let last = 0;
+  const deadline = Date.now() + 100000; // stay inside the time Supabase allows
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline) break;
       let r;
       try {
         r = await fetch(GEMINI_BASE + "/v1beta/models/" + model + ":generateContent", {
-          method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY }, body: payload
+          method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY }, body: payload,
+          signal: AbortSignal.timeout(60000)
         });
       } catch { last = 0; continue; }
       if (r.ok) {
@@ -190,7 +193,7 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
       }
       last = r.status;
       if (![429, 500, 503, 504].includes(r.status)) break; // not a busy error: try the next model
-      await new Promise(ok => setTimeout(ok, 2500));
+      await new Promise(ok => setTimeout(ok, 1500));
     }
   }
   throw new Error("The AI service is busy (" + last + "). Please try again in a minute.");
