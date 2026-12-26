@@ -23,7 +23,7 @@ window.Clips = (function () {
     $("clipsResults").innerHTML = "";
     showMessage(msg, "Listening to your video. This can take a few minutes, so please keep this page open...", "success");
     try {
-      var res = await supabaseClient.functions.invoke("clips", {
+      var res = await supabaseClient.functions.invoke("clever-action", {
         body: { url: url, owns: true, count: 3, maxSeconds: state.maxSeconds }
       });
       if (res.error) throw new Error(await failText(res.error));
@@ -58,7 +58,7 @@ window.Clips = (function () {
     btn.disabled = true;
     showMessage(msg, "Making your clip...", "success");
     try {
-      var res = await supabaseClient.functions.invoke("clips", {
+      var res = await supabaseClient.functions.invoke("clever-action", {
         body: { action: "cut", url: state.url, owns: true, start: m.start, end: m.end, vertical: card.querySelector(".clip-vertical").checked }
       });
       if (res.error) throw new Error(await failText(res.error));
