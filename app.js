@@ -116,7 +116,7 @@ let reminderCache = [];
 let linksCache = []; // every linked account: { id, platform, handle }
 let editingLink = null;
 let editingId = null;
-const APP_VERSION = "20 Dec 2026, build 15";
+const APP_VERSION = "26 Dec 2026, build 16 (themes)";
 let pendingLogin = null; // where to return after logging in
 
 function showMessage(element, message, type = "error") {
@@ -163,7 +163,7 @@ try {
 }
 
 // ---------- Pages ----------
-const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders", "accounts"];
+const VIEWS = ["home", "auth", "history", "business", "plans", "settings", "support", "reminders", "accounts", "theme"];
 const NEEDS_LOGIN = ["history", "business", "settings", "reminders", "accounts"];
 const viewElement = view => $(view === "home" ? "workspaceView" : view + "View");
 
@@ -184,6 +184,7 @@ function showView(view) {
   if (view === "business") fillBusinessForm();
   if (view === "plans") updateAccountDisplay();
   if (view === "settings") fillSettings();
+  if (view === "theme" && window.AucTheme) AucTheme.mount($("themeStudio"));
   if (view === "reminders") loadReminders();
   if (view === "accounts") { loadLinks(); $("accountsLock").classList.toggle("hidden", hasPostPro()); }
   if (view === "support") fillSupport();
@@ -1793,6 +1794,7 @@ $("linksForm").addEventListener("submit", async event => {
 $("goAccounts").addEventListener("click", () => go("accounts"));
 $("accountsUpgrade").addEventListener("click", () => go("plans"));
 $("settingsAccounts").addEventListener("click", () => go("accounts"));
+$("settingsTheme").addEventListener("click", () => go("theme"));
 
 // The Post screen: copy the text, then jump into the app
 let postItem = null;

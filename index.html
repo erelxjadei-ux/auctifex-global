@@ -26,7 +26,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=21">
+  <script src="theme.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -65,6 +66,7 @@
       <button type="button" data-view="reminders">Scheduled posts</button>
       <button type="button" data-view="accounts">My accounts</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
+      <button type="button" data-view="theme">Theme &amp; colours</button>
       <button type="button" data-view="support">Support</button>
       <button type="button" id="shareMenuBtn">Share AUCTIFEX</button>
       <button type="button" id="bubbleBtn" class="hidden">Floating button</button>
@@ -474,6 +476,13 @@
     <p id="linksMessage" class="message" aria-live="polite"></p>
   </section>
 
+  <section id="themeView" class="workspace page hidden">
+    <button type="button" class="text-link back-btn">← Back</button>
+    <h2>Theme &amp; colours</h2>
+    <p class="welcome-description">Make AUCTIFEX look the way you like. Pick a ready-made theme, or change any colour, the font, the roundness and the text size.</p>
+    <div id="themeStudio"></div>
+  </section>
+
   <section id="settingsView" class="workspace page hidden">
     <button type="button" class="text-link back-btn">← Back</button>
     <h2>Account &amp; settings</h2>
@@ -528,6 +537,10 @@
     </form>
     <button type="button" id="settingsLogout" class="secondary-btn">Log out</button>
     <p id="settingsMessage" class="message" aria-live="polite"></p>
+
+    <h3>Theme</h3>
+    <p class="welcome-description">Change colours, font, roundness and text size.</p>
+    <button type="button" id="settingsTheme" class="secondary-btn">Theme &amp; colours</button>
 
     <h3>Share AUCTIFEX</h3>
     <p class="welcome-description">Send the app to friends and clients.</p>
@@ -643,6 +656,6 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>
