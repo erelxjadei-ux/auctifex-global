@@ -58,11 +58,20 @@ window.Clips = (function () {
     btn.disabled = true;
     showMessage(msg, "Making your clip...", "success");
     try {
-      var res = await supabaseClient.functions.invoke("clever-action", {
-        body: { action: "cut", url: state.url, owns: true, start: m.start, end: m.end, vertical: card.querySelector(".clip-vertical").checked }
+      // Fetch directly: the helper turns video replies into text, which breaks the file
+      var sess = await supabaseClient.auth.getSession();
+      var token = sess.data && sess.data.session && sess.data.session.access_token;
+      if (!token) throw new Error("Please log in again.");
+      var r = await fetch(SUPABASE_URL + "/functions/v1/clever-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: SUPABASE_PUBLISHABLE_KEY },
+        body: JSON.stringify({ action: "cut", url: state.url, owns: true, start: m.start, end: m.end, vertical: card.querySelector(".clip-vertical").checked })
       });
-      if (res.error) throw new Error(await failText(res.error));
-      if (!(res.data instanceof Blob)) throw new Error((res.data && res.data.error) || "Could not make the clip.");
+      if (!r.ok) {
+        var d = await r.json().catch(function () { return null; });
+        throw new Error((d && d.error) || "Could not make the clip (" + r.status + ").");
+      }
+      var res = { data: await r.blob() };
       var href = URL.createObjectURL(res.data);
       card.querySelector(".clip-out").innerHTML = '<video controls playsinline src="' + href + '"></video>' +
         '<a class="primary-btn th-btn" download="auctifex-clip-' + (+card.dataset.i + 1) + '.mp4" href="' + href + '">Download clip</a>';
