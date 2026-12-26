@@ -26,7 +26,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=22">
+  <link rel="stylesheet" href="style.css?v=23">
   <script src="theme.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -63,7 +63,6 @@
       <button type="button" data-view="history">History</button>
       <button type="button" data-view="business">Business profile</button>
       <button type="button" data-view="plans">Plans &amp; credits</button>
-      <button type="button" data-view="clips">Clips</button>
       <button type="button" data-view="reminders">Scheduled posts</button>
       <button type="button" data-view="accounts">My accounts</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
@@ -134,6 +133,10 @@
       <button type="button" class="tool-tab" data-tool="proposal">
         <span class="tab-icon">📄</span>
         <span>Proposals</span>
+      </button>
+      <button type="button" class="tool-tab" data-view-open="clips">
+        <span class="tab-icon">🎬</span>
+        <span>Clips</span>
       </button>
       <button type="button" class="tool-tab" data-tool="clients">
         <span class="tab-icon">💼</span>
@@ -665,7 +668,7 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=22"></script>
+<script src="app.js?v=23"></script>
 <script src="clips.js?v=1"></script>
 </body>
 </html>

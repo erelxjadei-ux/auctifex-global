@@ -1222,7 +1222,7 @@ input, textarea, select {
   width: auto;
   max-width: 620px;
   margin-inline: auto;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
   padding: 6px;
   border: 1px solid #272a31;
