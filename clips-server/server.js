@@ -207,7 +207,7 @@ async function cut(req, res) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    if (req.method === "GET" && req.url === "/health") return json(res, 200, { ok: true });
+    if (req.method === "GET" && (req.url === "/health" || req.url === "/")) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("AUCTIFEX Clips server is running"); }
     if (!authorised(req)) return json(res, 401, { error: "Not allowed." });
     if (req.method === "POST" && req.url === "/cut") return await cut(req, res);
     if (req.method === "POST" && req.url === "/analyze") return await analyze(req, res);
