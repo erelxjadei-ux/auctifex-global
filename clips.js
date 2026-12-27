@@ -1,7 +1,8 @@
 // AUCTIFEX Clips (W.F 79): paste a video link, get the best moments, make clips.
 // Uses app.js helpers: $, supabaseClient, showMessage, copyText, toast, go.
 window.Clips = (function () {
-  var state = { url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
+  var MAX_CUTS = 6;
+  var state = { analysisId: "", cuts: 0, url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
@@ -73,6 +74,7 @@ window.Clips = (function () {
       showMessage(msg, "Starting...", "success");
       var started = await call({ url: url, owns: true, count: state.mode === "clips" ? +$("clipsCount").value : 3, maxSeconds: state.maxSeconds, mode: state.mode });
       var data = await track(started.jobId, msg, "Starting");
+      state.analysisId = started.jobId; state.cuts = 0;
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
       state.moments = data.moments || [];
       state.reel = data.reel || null;
@@ -121,7 +123,7 @@ window.Clips = (function () {
     var m = state.reel ? { parts: state.reel.parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
     btn.disabled = true;
     try {
-      var started = await call({ action: "cut_start", url: state.url, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
+      var started = await call({ action: "cut_start", analysisId: state.analysisId, url: state.url, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
       await track(started.jobId, msg, "Starting");
       // Fetch directly: the helper turns video replies into text, which breaks the file
       var sess = await supabaseClient.auth.getSession();
@@ -144,7 +146,8 @@ window.Clips = (function () {
         '<button type="button" class="secondary-btn clip-share">Share to an app</button>' +
         '<button type="button" class="secondary-btn clip-schedule">Schedule a post</button></div>';
       card._blob = res.data; card._name = name;
-      showMessage(msg, "Your clip is ready.", "success");
+      state.cuts++;
+      showMessage(msg, "Your clip is ready. " + state.cuts + " of " + MAX_CUTS + " cuts used for this search.", "success");
       if (window.logWork) window.logWork();
     } catch (e) {
       showMessage(msg, e.message);

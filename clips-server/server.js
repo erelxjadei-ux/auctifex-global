@@ -505,9 +505,11 @@ async function cut(req, res) {
 // ---- Background jobs with live progress. The app asks "how far along is job X?" every second or two ----
 const jobs = new Map();
 const JOB_KEEP_MS = 20 * 60 * 1000;
+const ANALYSIS_KEEP_MS = 60 * 60 * 1000; // a paid search stays usable for an hour
+const MAX_CUTS = 6; // cuts allowed per paid search
 
 function startJob(type, owner, body) {
-  const job = { id: crypto.randomUUID(), type, owner: String(owner || ""), status: "running", percent: 0, stage: "Starting", result: null, error: "", charged: false, cost: 0, file: null, dir: null, createdAt: Date.now() };
+  const job = { id: crypto.randomUUID(), type, owner: String(owner || ""), status: "running", percent: 0, stage: "Starting", result: null, error: "", charged: false, cost: 0, file: null, dir: null, cuts: 0, url: type === "analyze" ? String(body.url || "") : "", parent: null, createdAt: Date.now() };
   jobs.set(job.id, job);
   const report = (p, stage) => { job.percent = Math.max(job.percent, Math.min(99, Math.round(p))); if (stage) job.stage = stage; };
   running++;
@@ -516,7 +518,10 @@ function startJob(type, owner, body) {
       if (type === "analyze") job.result = await runAnalyze(body, report);
       else { const r = await runCut(body, report); job.file = r.out; job.dir = r.dir; }
       job.percent = 100; job.stage = "Done"; job.status = "done";
-    } catch (e) { job.status = "error"; job.error = e.message || "Something went wrong."; }
+    } catch (e) {
+      job.status = "error"; job.error = e.message || "Something went wrong.";
+      if (job.parent) job.parent.cuts = Math.max(0, job.parent.cuts - 1); // a failed cut does not count
+    }
     finally { running--; }
   })();
   return job;
@@ -525,7 +530,7 @@ function startJob(type, owner, body) {
 function cleanJobs() {
   const now = Date.now();
   for (const [id, j] of jobs) {
-    if (now - j.createdAt > JOB_KEEP_MS) { if (j.dir) fs.rmSync(j.dir, { recursive: true, force: true }); jobs.delete(id); }
+    if (now - j.createdAt > (j.type === "analyze" ? ANALYSIS_KEEP_MS : JOB_KEEP_MS)) { if (j.dir) fs.rmSync(j.dir, { recursive: true, force: true }); jobs.delete(id); }
   }
 }
 if (require.main === module) setInterval(cleanJobs, 60000).unref();
@@ -541,7 +546,19 @@ async function jobRoutes(req, res) {
     const type = req.url === "/analyze" ? "analyze" : "cut";
     if (type === "analyze" && !GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." }), true;
     if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." }), true;
-    return json(res, 200, { jobId: startJob(type, body.owner, body).id }), true;
+    let parent = null;
+    if (type === "cut") {
+      // A cut must belong to a paid search by the same person, and each search allows a few cuts
+      parent = jobs.get(String(body.analysisId || ""));
+      if (!parent || parent.type !== "analyze" || parent.owner !== String(body.owner || "")) return json(res, 403, { error: "Search for moments first. This search has expired, so please run it again." }), true;
+      if (!parent.charged) return json(res, 403, { error: "This search is not finished yet." }), true;
+      if (parent.cuts >= MAX_CUTS) return json(res, 403, { error: "You have used all " + MAX_CUTS + " cuts for this search. Search the video again to make more." }), true;
+      parent.cuts++;
+      body.url = parent.url; // always cut the video that was paid for
+    }
+    const job = startJob(type, body.owner, body);
+    job.parent = parent;
+    return json(res, 200, { jobId: job.id }), true;
   }
   const m = req.url.match(/^\/job\/([0-9a-f-]{36})(\/file|\/charged)?$/);
   if (!m) return null;

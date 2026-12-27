@@ -102,7 +102,7 @@ Deno.serve(async (req) => {
       const r = await fetch(`${server}/cut`, {
         method: "POST", headers: hdr,
         body: JSON.stringify({
-          async: true, owner: userId, url: source, start: Number(body.start), end: Number(body.end),
+          async: true, owner: userId, analysisId: String(body.analysisId || ""), url: source, start: Number(body.start), end: Number(body.end),
           parts: Array.isArray(body.parts) ? body.parts.slice(0, 8) : undefined,
           lines: Array.isArray(body.lines) ? body.lines.slice(0, 120) : undefined,
           captions: body.captions === true, vertical: body.vertical === true,
