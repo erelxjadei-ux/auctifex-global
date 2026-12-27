@@ -2,7 +2,7 @@
 // Uses app.js helpers: $, supabaseClient, showMessage, copyText, toast, go.
 window.Clips = (function () {
   var MAX_CUTS = 6, MAX_UPLOAD = 500 * 1024 * 1024;
-  var state = { brand: {}, cutsBy: {}, batches: 1, minutes: 0, moreOf: "", upload: "", analysisId: "", cuts: 0, url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
+  var state = { brand: {}, cutsBy: {}, batches: 1, minutes: 0, moreOf: "", upload: "", analysisId: "", cuts: 0, url: "", moments: [], reels: [], mode: "reel", maxSeconds: 60, busy: false };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
@@ -151,7 +151,7 @@ window.Clips = (function () {
     state.busy = true; state.url = url; state.upload = "";
     state.maxSeconds = +$("clipsLength").value;
     state.mode = document.querySelector('input[name="clipsMode"]:checked').value;
-    state.reel = null; state.moments = []; state.sections = []; state.cutsBy = {}; state.batches = 1; paintSections();
+    state.reels = []; state.moments = []; state.sections = []; state.cutsBy = {}; state.batches = 1; paintSections();
     brandFromUser(); paintBrand();
     $("clipsMoreBox").classList.add("hidden");
     $("clipsFind").disabled = true;
@@ -164,11 +164,12 @@ window.Clips = (function () {
       state.analysisId = started.jobId; state.moreOf = started.jobId; state.minutes = data.minutes || 1; state.duration = data.duration || 0;
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
       state.moments = data.moments || [];
-      state.reel = data.reel || null;
+      state.reels = data.reels || (data.reel ? [data.reel] : []);
       state.sections = data.sections || [];
-      (state.reel ? state.reel.parts : state.moments).forEach(function (p) { if (p.os == null) { p.os = p.start; p.oe = p.end; } p.aid = started.jobId; }); // remember what the AI wrote subtitles for
-      var n = state.reel ? 1 : state.moments.length;
-      showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
+      state.reels.forEach(function (r) { r.aid = started.jobId; });
+      (isReel() ? [].concat.apply([], state.reels.map(function (r) { return r.parts; })) : state.moments).forEach(function (p) { if (p.os == null) { p.os = p.start; p.oe = p.end; } p.aid = started.jobId; }); // remember what the AI wrote subtitles for
+      var n = isReel() ? state.reels.length : state.moments.length;
+      showMessage(msg, (isReel() ? "Found " + n + " highlights reel" + (n === 1 ? "" : "s") : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       render(); paintSections();
       if (window.logWork) window.logWork();
       if (typeof loadProfile === "function") loadProfile();
@@ -179,30 +180,33 @@ window.Clips = (function () {
     }
   }
 
+  function isReel() { return state.reels.length > 0; }
+
   function updateMoreBox() {
-    var show = !state.reel && state.moments.length > 0 && state.batches < 4;
+    var show = (isReel() || state.moments.length > 0) && state.batches < 4;
     $("clipsMoreBox").classList.toggle("hidden", !show);
     if (!show) return;
     var cost = Math.max(1, Math.ceil((state.minutes || 1) / 10));
-    $("clipsMore").textContent = "Find 3 more clips · " + cost + " credit" + (cost === 1 ? "" : "s");
+    $("clipsMore").textContent = (isReel() ? "Find 3 more reels · " : "Find 3 more clips · ") + cost + " credit" + (cost === 1 ? "" : "s");
     $("clipsMoreNote").textContent = "Looks for new moments that don't repeat the clips above.";
   }
 
   async function findMore() {
-    if (state.busy || state.reel) return;
-    var msg = $("clipsMessage");
+    if (state.busy) return;
+    var msg = $("clipsMessage"), reelMode = isReel();
     state.busy = true; $("clipsMore").disabled = true; $("clipsFind").disabled = true;
     try {
       showMessage(msg, "Starting...", "success");
-      var started = await call({ url: state.url, upload: state.upload || undefined, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: "clips", more: true, moreOf: state.moreOf,
-        avoid: state.moments.map(function (m) { return [Math.min(m.os, m.start), Math.max(m.oe, m.end)]; }) });
+      var started = await call({ url: state.url, upload: state.upload || undefined, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: reelMode ? "reel" : "clips", more: true, moreOf: state.moreOf,
+        avoid: (reelMode ? [].concat.apply([], state.reels.map(function (r) { return r.parts; })) : state.moments).map(function (m) { return [Math.min(m.os, m.start), Math.max(m.oe, m.end)]; }) });
       var data = await track(started.jobId, msg, "Starting");
       if (!data.success) throw new Error(data.error || "Could not find more clips.");
-      var fresh = data.moments || [], from = state.moments.length;
-      fresh.forEach(function (p) { if (p.os == null) { p.os = p.start; p.oe = p.end; } p.aid = started.jobId; });
-      state.moments = state.moments.concat(fresh); state.moreOf = started.jobId; state.batches++;
-      showMessage(msg, "Found " + fresh.length + " more clip" + (fresh.length === 1 ? "" : "s") + ". " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
-      $("clipsResults").insertAdjacentHTML("beforeend", fresh.map(function (m, k) { return cardHtml(m, from + k); }).join(""));
+      var fresh = reelMode ? (data.reels || (data.reel ? [data.reel] : [])) : (data.moments || []), from = reelMode ? state.reels.length : state.moments.length;
+      fresh.forEach(function (x) { if (reelMode) x.aid = started.jobId; (reelMode ? x.parts : [x]).forEach(function (p) { if (p.os == null) { p.os = p.start; p.oe = p.end; } p.aid = started.jobId; }); });
+      if (reelMode) state.reels = state.reels.concat(fresh); else state.moments = state.moments.concat(fresh);
+      state.moreOf = started.jobId; state.batches++;
+      showMessage(msg, "Found " + fresh.length + " more " + (reelMode ? "reel" : "clip") + (fresh.length === 1 ? "" : "s") + ". " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
+      $("clipsResults").insertAdjacentHTML("beforeend", fresh.map(function (m, k) { return reelMode ? reelHtml(m, from + k) : cardHtml(m, from + k); }).join(""));
       refreshEdits(); syncBrandRows(); updateMoreBox();
       if (window.logWork) window.logWork();
       if (typeof loadProfile === "function") loadProfile();
@@ -218,12 +222,12 @@ window.Clips = (function () {
     var box = $("clipsSections");
     if (!box) return;
     var list = state.sections || [];
-    if (!(state.reel || (state.moments && state.moments.length))) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+    if (!(isReel() || (state.moments && state.moments.length))) { box.innerHTML = ""; box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
-    var go = state.reel ? "Make my own reel from the ticked sections" : "Add the ticked sections as clips";
+    var go = isReel() ? "Make my own reel from the ticked sections" : "Add the ticked sections as clips";
     var body = "";
     if (list.length) {
-      body += '<p class="welcome-description">Tick up to ' + (state.reel ? 6 : 3) + ' sections. ' + (state.reel ? "Your reel is built from the start of each ticked section, sharing your chosen total length between them." : "Each clip starts at the beginning of the section and runs up to your chosen length.") + " No extra credits are used.</p>" +
+      body += '<p class="welcome-description">Tick up to ' + (isReel() ? 6 : 3) + ' sections. ' + (isReel() ? "Your reel is built from the start of each ticked section, sharing your chosen total length between them." : "Each clip starts at the beginning of the section and runs up to your chosen length.") + " No extra credits are used.</p>" +
         list.map(function (x, i) {
           return '<label class="th-check clip-sec"><input type="checkbox" class="clip-sec-pick" data-s="' + i + '"><span><b>' + mmss(x.start) + "–" + mmss(x.end) + " · " + esc(x.title) + "</b><br>" + esc(x.summary) + ' <span class="clip-sec-len">(' + Math.round(x.end - x.start) + " sec)</span></span></label>";
         }).join("") +
@@ -235,7 +239,7 @@ window.Clips = (function () {
       '<p class="welcome-description">Enter the start and end time, like 1:30 and 2:45 (or just seconds). A part can be 3 seconds to 3 minutes long. No extra credits are used.</p>' +
       '<div class="clip-trim"><input type="text" id="clipsOwnFrom" inputmode="numeric" placeholder="From (1:30)" autocomplete="off"> <input type="text" id="clipsOwnTo" inputmode="numeric" placeholder="To (2:45)" autocomplete="off"></div>' +
       '<input type="text" id="clipsOwnNote" maxlength="70" placeholder="Short note about it (optional)" autocomplete="off">' +
-      '<div class="th-actions"><button type="button" class="secondary-btn clip-own-go">' + (state.reel ? "Add this part to my reel" : "Add this as a clip") + "</button></div>";
+      '<div class="th-actions"><button type="button" class="secondary-btn clip-own-go">' + (isReel() ? "Add this part to my own reel" : "Add this as a clip") + "</button></div>";
     box.innerHTML = '<details class="clip-edit" open><summary>Choose your own sections' + (list.length ? " (" + list.length + " suggested)" : "") + '</summary><div class="clip-edit-body">' + body + "</div></details>";
   }
 
@@ -256,13 +260,15 @@ window.Clips = (function () {
     if (state.duration && e > state.duration) e = state.duration;
     var note = $("clipsOwnNote").value.trim().slice(0, 70);
     var m = { start: s, end: e, os: s, oe: Math.round((s + 0.01) * 100) / 100, lines: [], title: note || "My section " + mmss(s) + "–" + mmss(e), summary: note ? "" : "Chosen by you.", tags: [], score: 0, aid: state.analysisId };
-    if (state.reel) {
-      if (state.reel.parts.length >= 6) return toast("A reel can have 6 parts at most.");
-      state.reel.parts.push(m);
-      state.reel.parts.sort(function (a, b) { return a.start - b.start; });
-      state.reel.seconds = Math.round(state.reel.parts.reduce(function (t, p) { return t + (p.end - p.start); }, 0));
+    if (isReel()) {
+      var mine = myReel();
+      if (mine && mine.parts.length >= 6) return toast("A reel can have 6 parts at most.");
+      if (!mine) { mine = newMyReel([]); }
+      mine.parts.push(m);
+      mine.parts.sort(function (a, b) { return a.start - b.start; });
+      mine.seconds = Math.round(mine.parts.reduce(function (t, p) { return t + (p.end - p.start); }, 0));
       render();
-      showMessage(msg, "Part added to your reel. Tap Make highlights reel when ready.", "success");
+      showMessage(msg, "Part added to \"My own reel\" at the bottom. Tap Make highlights reel when ready.", "success");
     } else {
       var from = state.moments.length;
       state.moments.push(m);
@@ -280,7 +286,7 @@ window.Clips = (function () {
   function useSections() {
     var picks = pickedSections(), msg = $("clipsMessage");
     if (!picks.length) return toast("Tick at least one section first.");
-    var max = state.reel ? 6 : 3;
+    var max = isReel() ? 6 : 3;
     if (picks.length > max) return toast("Tick at most " + max + " sections.");
     var aid = state.analysisId, target = state.maxSeconds || 60;
     var mk = function (x, len) {
@@ -288,14 +294,17 @@ window.Clips = (function () {
       // no subtitle lines yet: the whole part counts as "new seconds", so they are written when the clip is made
       return { start: x.start, end: e, os: x.start, oe: Math.round((x.start + 0.01) * 100) / 100, lines: [], title: x.title, summary: x.summary, tags: [], score: 0, aid: aid };
     };
-    if (state.reel) {
+    if (isReel()) {
       var share = Math.floor(target / picks.length), parts = picks.map(function (x) { return mk(x, share); }).filter(function (p) { return p.end - p.start >= 3; });
       if (!parts.length) return toast("Those sections are too short.");
       parts.sort(function (a, b) { return a.start - b.start; });
-      state.reel = { title: "My highlights reel", summary: picks.map(function (x) { return x.title; }).join(". "), tags: [], parts: parts,
-        seconds: Math.round(parts.reduce(function (t, p) { return t + (p.end - p.start); }, 0)) };
+      var old = myReel();
+      if (old) state.reels.splice(state.reels.indexOf(old), 1);
+      var mine2 = newMyReel(parts);
+      mine2.summary = picks.map(function (x) { return x.title; }).join(". ");
+      mine2.seconds = Math.round(parts.reduce(function (t, p) { return t + (p.end - p.start); }, 0));
       render();
-      showMessage(msg, "Your reel is built from the sections you ticked. Tap Make highlights reel.", "success");
+      showMessage(msg, "Your own reel is built from the sections you ticked (at the bottom). Tap Make highlights reel.", "success");
     } else {
       var from = state.moments.length, added = picks.map(function (x) { return mk(x, target); });
       state.moments = state.moments.concat(added);
@@ -306,28 +315,34 @@ window.Clips = (function () {
     document.querySelectorAll("#clipsSections .clip-sec-pick").forEach(function (c) { c.checked = false; });
   }
 
+  function myReel() { return state.reels.filter(function (r) { return r.custom; })[0] || null; }
+  function newMyReel(parts) {
+    var r = { title: "My own reel", summary: "Made from the sections you chose.", tags: [], parts: parts, seconds: 0, custom: true, aid: state.analysisId };
+    state.reels.push(r);
+    return r;
+  }
+
   var BRAND_ROWS = '<label class="th-check clip-brand-logo hidden"><input type="checkbox" class="clip-logo" checked> Add my logo</label>' +
     '<label class="th-check clip-brand-music hidden"><input type="checkbox" class="clip-music" checked> Add my music</label>';
 
+  function reelHtml(r, i) {
+    var t = r.title + "\n\n" + r.summary + "\n\n" + r.tags.map(function (x) { return "#" + x; }).join(" ");
+    return '<div class="clip-card" data-i="' + i + '">' +
+      '<p class="th-kicker">Highlights reel ' + (i + 1) + " · " + r.parts.length + " parts · " + r.seconds + " sec</p>" +
+      "<h3>" + esc(r.title) + "</h3><p>" + esc(r.summary) + "</p>" +
+      '<p class="clip-tags">' + r.tags.map(function (x) { return "#" + esc(x); }).join(" ") + "</p>" +
+      '<p class="welcome-description">Parts: ' + r.parts.map(function (p) { return mmss(p.start) + "–" + mmss(p.end); }).join(" · ") + "</p>" +
+      '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
+      '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
+      BRAND_ROWS +
+      '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
+      '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make highlights reel</button>' +
+      '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(t) + '">Copy title, summary and tags</button></div>' +
+      '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
+  }
+
   function render() {
-    if (state.reel) {
-      var r = state.reel, t = r.title + "\n\n" + r.summary + "\n\n" + r.tags.map(function (x) { return "#" + x; }).join(" ");
-      $("clipsResults").innerHTML = '<div class="clip-card" data-i="0">' +
-        '<p class="th-kicker">Highlights reel · ' + r.parts.length + " parts · " + r.seconds + " sec</p>" +
-        "<h3>" + esc(r.title) + "</h3><p>" + esc(r.summary) + "</p>" +
-        '<p class="clip-tags">' + r.tags.map(function (x) { return "#" + esc(x); }).join(" ") + "</p>" +
-        '<p class="welcome-description">Parts: ' + r.parts.map(function (p) { return mmss(p.start) + "–" + mmss(p.end); }).join(" · ") + "</p>" +
-        '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
-        '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
-        BRAND_ROWS +
-        '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
-        '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make highlights reel</button>' +
-        '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(t) + '">Copy title, summary and tags</button></div>' +
-        '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
-      refreshEdits(); syncBrandRows(); updateMoreBox();
-      return;
-    }
-    $("clipsResults").innerHTML = state.moments.map(cardHtml).join("");
+    $("clipsResults").innerHTML = isReel() ? state.reels.map(reelHtml).join("") : state.moments.map(cardHtml).join("");
     refreshEdits(); syncBrandRows(); updateMoreBox();
   }
 
@@ -347,7 +362,7 @@ window.Clips = (function () {
   }
 
   // ---- Trim and subtitle editing (W.F 88): all done on the phone, the server just cuts what it is told ----
-  function partsOf(card) { return state.reel ? state.reel.parts : [state.moments[+card.dataset.i]]; }
+  function partsOf(card) { return isReel() ? state.reels[+card.dataset.i].parts : [state.moments[+card.dataset.i]]; }
   function trimRow(which, label, t) {
     return '<div class="clip-trim-row"><span>' + label + " " + mmss(t) + '</span>' +
       '<button type="button" class="secondary-btn clip-nudge" data-which="' + which + '" data-d="-1">-1s</button>' +
@@ -356,7 +371,7 @@ window.Clips = (function () {
   function editBody(card) {
     var h = "";
     partsOf(card).forEach(function (p, pi) {
-      h += '<div class="clip-trim" data-p="' + pi + '"><strong>' + (state.reel ? "Part " + (pi + 1) : "Length") + "</strong>" + trimRow("start", "Starts", p.start) + trimRow("end", "Ends", p.end) + "</div>";
+      h += '<div class="clip-trim" data-p="' + pi + '"><strong>' + (isReel() ? "Part " + (pi + 1) : "Length") + "</strong>" + trimRow("start", "Starts", p.start) + trimRow("end", "Ends", p.end) + "</div>";
       (p.lines || []).forEach(function (l, li) {
         if (l.end <= p.start || l.start >= p.end) return;
         h += '<div class="clip-line-row"><input type="text" class="clip-line" maxlength="90" data-p="' + pi + '" data-l="' + li + '" value="' + esc(l.text) + '">' +
@@ -371,7 +386,7 @@ window.Clips = (function () {
   }
   function updateKicker(card) {
     var ps = partsOf(card), total = ps.reduce(function (t, p) { return t + (p.end - p.start); }, 0), k = card.querySelector(".th-kicker");
-    if (state.reel) { state.reel.seconds = Math.round(total); k.textContent = "Highlights reel · " + ps.length + " parts · " + Math.round(total) + " sec"; }
+    if (isReel()) { state.reels[+card.dataset.i].seconds = Math.round(total); k.textContent = "Highlights reel " + (+card.dataset.i + 1) + " · " + ps.length + " parts · " + Math.round(total) + " sec"; }
     else { var m = ps[0]; k.textContent = "Clip " + (+card.dataset.i + 1) + " · " + mmss(m.start) + " to " + mmss(m.end) + " (" + Math.round(m.end - m.start) + " sec)"; }
   }
   function nudge(card, pi, which, d) {
@@ -388,8 +403,8 @@ window.Clips = (function () {
   }
 
   async function make(card) {
-    var m = state.reel ? { parts: state.reel.parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
-    var aid = state.reel ? state.analysisId : (m.aid || state.analysisId);
+    var m = isReel() ? { parts: state.reels[+card.dataset.i].parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
+    var aid = isReel() ? (state.reels[+card.dataset.i].aid || state.analysisId) : (m.aid || state.analysisId);
     btn.disabled = true;
     try {
       var started = await call({ action: "cut_start", analysisId: aid, url: state.url, upload: state.upload || undefined, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, orig: (m.parts || [m]).map(function (p) { return { start: p.os, end: p.oe }; }), vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked,
@@ -411,8 +426,7 @@ window.Clips = (function () {
       }
       var res = { data: await r.blob() };
       var href = URL.createObjectURL(res.data), name = "auctifex-clip-" + (+card.dataset.i + 1) + ".mp4";
-      var info = state.reel || m;
-      card.querySelector(".clip-out").innerHTML = '<video controls playsinline preload="auto" src="' + href + '#t=0.3"></video>' +
+            card.querySelector(".clip-out").innerHTML = '<video controls playsinline preload="auto" src="' + href + '#t=0.3"></video>' +
         '<div class="th-actions"><a class="primary-btn th-btn" download="' + name + '" href="' + href + '">Download clip</a>' +
         '<button type="button" class="secondary-btn clip-share">Share to an app</button>' +
         '<button type="button" class="secondary-btn clip-schedule">Schedule a post</button></div>';
@@ -425,7 +439,7 @@ window.Clips = (function () {
     } finally { btn.disabled = false; }
   }
 
-  function info(card) { return state.reel || state.moments[+card.dataset.i] || {}; }
+  function info(card) { return (isReel() ? state.reels[+card.dataset.i] : state.moments[+card.dataset.i]) || {}; }
   function captionText(i) { return (i.title || "") + "\n\n" + (i.summary || "") + "\n\n" + (i.tags || []).map(function (t) { return "#" + t; }).join(" "); }
 
   async function share(card) {
@@ -520,7 +534,7 @@ window.Clips = (function () {
         var reel = r.value === "reel";
         $("clipsCountBox").classList.toggle("hidden", reel);
         $("clipsLengthLabel").textContent = reel ? "Total length" : "Clip length";
-        $("clipsModeHelp").textContent = reel ? "One short video made from the best parts of your video, joined together." : "Separate clips, each one unbroken piece of the video, aiming for the length you choose. You choose how many (up to 3, one credit charge covers all).";
+        $("clipsModeHelp").textContent = reel ? "Three different short videos, each made from the best parts of your video joined together. You choose which ones to make." : "Separate clips, each one unbroken piece of the video, aiming for the length you choose. You choose how many (up to 3, one credit charge covers all).";
       });
     });
     $("clipsResults").addEventListener("input", function (e) {

@@ -311,7 +311,8 @@ function cleanSections(raw, duration) {
 
 function cleanReel(raw, duration, maxLen, sil = []) {
   let r;
-  try { r = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
+  if (raw && typeof raw === "object") r = raw;
+  else { try { r = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } } }
   if (Array.isArray(r)) r = r[0];
   if (!r || !Array.isArray(r.parts)) throw new Error("The AI answer could not be read. Try again.");
   const parts = [];
@@ -351,17 +352,29 @@ function cleanReel(raw, duration, maxLen, sil = []) {
   };
 }
 
+// Several different reels from one search (W.F 97): the AI gives {"reels":[...]}; an old-style single reel still works
+function cleanReels(raw, duration, maxLen, sil = []) {
+  let r;
+  try { r = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
+  const list = r && !Array.isArray(r) && Array.isArray(r.reels) ? r.reels : (Array.isArray(r) ? r : (r ? [r] : []));
+  const out = [];
+  for (const x of list.slice(0, 3)) { try { out.push(cleanReel(x, duration, maxLen, sil)); } catch {} }
+  if (!out.length) throw new Error("No clear highlights were found in this video.");
+  return out;
+}
+
 const SECTIONS_ASK = " Also list 6 to 12 sections that cover the whole recording from start to end, in order, like chapters. Each section: {\"start\":number,\"end\":number,\"title\":short title,\"summary\":one short sentence saying what is talked about in it}. Each section must be at least 30 seconds long. Write them in the language spoken in the recording.";
 const REEL_SECTIONS_ASK = " Inside the same JSON object also include \"sections\": a list of 6 to 12 chapters that cover the whole recording from start to end, in order. Each chapter: {\"start\":number,\"end\":number,\"title\":short title,\"summary\":one short sentence saying what is talked about in it}, at least 30 seconds long, written in the language spoken in the recording.";
 async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride, avoidNote = "", withSections = false) {
   const partMax = Math.max(25, Math.ceil(maxLen / 3)), lo = Math.max(20, Math.round(maxLen * 0.8));
   const prompt = promptOverride ? promptOverride : reel ?
-    "You are an editor making ONE short highlights video from this recording (" + mmss(duration) + " long). " +
-    "Listen and pick " + (maxLen <= 60 ? "3 to 6" : "4 to 8") + " of the most interesting short moments from different places in the recording, in the order they happen. " +
+    "You are an editor making THREE different short highlights videos from this recording (" + mmss(duration) + " long). " +
+    "For each one, pick " + (maxLen <= 60 ? "3 to 6" : "4 to 8") + " of the most interesting short moments from different places in the recording, in the order they happen. " +
+    "The three videos must use different moments from each other (no moment may appear in more than one video) and each should have its own theme or angle. If the recording is too short for three, give as many as you can. " +
     "Each moment must start at the beginning of a sentence and end at the end of one, and be between 5 and " + partMax + " seconds. " +
-    "Together they must add up to between " + Math.round(maxLen * 0.9) + " and " + maxLen + " seconds, never more than " + maxLen + ". They must not overlap. Give start and end in seconds from the beginning. " +
-    "Reply with only a JSON object: {\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"parts\":[{\"start\":number,\"end\":number,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}]}. Each part's lines must cover everything spoken in that part, in order, with times in seconds from the beginning of the recording. " +
-    "Write the title, summary and tags in the language spoken in the recording." + (withSections ? REEL_SECTIONS_ASK : "") :
+    "The moments of each video together must add up to between " + Math.round(maxLen * 0.9) + " and " + maxLen + " seconds, never more than " + maxLen + ". Moments inside a video must not overlap. Give start and end in seconds from the beginning. " +
+    "Reply with only a JSON object: {\"reels\":[{\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"parts\":[{\"start\":number,\"end\":number,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}]}, ...]}. Each part's lines must cover everything spoken in that part, in order, with times in seconds from the beginning of the recording. " +
+    "Write the titles, summaries and tags in the language spoken in the recording." + (withSections ? REEL_SECTIONS_ASK : "") + avoidNote :
     "You are an editor making short social media clips from this recording (" + mmss(duration) + " long). " +
     "Listen to it and pick the " + count + " most interesting, shareable moments: strong opinions, stories, surprising facts, useful tips, emotional or funny moments. " +
     "Each clip must start at the beginning of a thought and end at the end of one, be between " + lo + " and " + maxLen + " seconds long (aim for about " + maxLen + " seconds whenever the thought lasts that long), and must not overlap another. " +
@@ -451,7 +464,12 @@ async function runAnalyze(body, report) {
     finally { clearInterval(timer); }
     report(94, "Finishing");
     const base = { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), sections: withSections ? cleanSections(answer, duration) : [] };
-    if (reel) return { ...base, reel: cleanReel(answer, duration, maxLen, sil) };
+    if (reel) {
+      const reels = cleanReels(answer, duration, maxLen, sil)
+        .filter(rl => !avoid.some(r => rl.parts.some(p => Math.min(p.end, r[1]) - Math.max(p.start, r[0]) > 3)));
+      if (!reels.length) throw new HttpError(avoid.length ? "No new moments were found. This video may be fully covered already." : "No clear highlights were found in this video.", 422);
+      return { ...base, reel: reels[0], reels };
+    }
     const moments = cleanMoments(answer, duration, count, maxLen, sil)
       .filter(m => !avoid.some(r => Math.min(m.end, r[1]) - Math.max(m.start, r[0]) > 3)); // never repeat a clip the user already has
     if (!moments.length) throw new HttpError(avoid.length ? "No new moments were found. This video may be fully covered already." : "No clear moments were found in this video.", 422);
@@ -766,4 +784,4 @@ const server = http.createServer(async (req, res) => {
 });
 if (require.main === module) server.listen(PORT, () => console.log("Clips server on " + PORT));
 
-module.exports = { server, cleanMoments, cleanReel, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST, brandPass, hasAudio };
+module.exports = { server, cleanMoments, cleanReel, cleanReels, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST, brandPass, hasAudio };
