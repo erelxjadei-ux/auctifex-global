@@ -31,6 +31,8 @@ public class MainActivity extends Activity {
     private WebView web;
     // True only while our own site is showing; other pages may not use the file bridge
     private volatile boolean onOurSite;
+    private static final int PICK_FILE = 41;
+    private android.webkit.ValueCallback<Uri[]> chooser;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -43,7 +45,22 @@ public class MainActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true); // keeps the user logged in
-        web.setWebChromeClient(new WebChromeClient()); // shows confirm() boxes
+        web.setWebChromeClient(new WebChromeClient() { // shows confirm() boxes and lets the page pick a file (phone video upload)
+            @Override
+            public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (!onOurSite) { callback.onReceiveValue(null); return true; }
+                if (chooser != null) chooser.onReceiveValue(null);
+                chooser = callback;
+                try {
+                    startActivityForResult(params.createIntent(), PICK_FILE);
+                } catch (Exception error) {
+                    chooser = null;
+                    callback.onReceiveValue(null);
+                    tell("Could not open your files.");
+                }
+                return true;
+            }
+        });
         web.addJavascriptInterface(new Files(), "AndroidFiles");
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -196,6 +213,18 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
             // No app on the phone can open this link
         }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request == PICK_FILE) {
+            if (chooser != null) {
+                chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+                chooser = null;
+            }
+            return;
+        }
+        super.onActivityResult(request, result, data);
     }
 
     @Override
