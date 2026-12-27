@@ -71,7 +71,7 @@ window.Clips = (function () {
     $("clipsResults").innerHTML = "";
     try {
       showMessage(msg, "Starting...", "success");
-      var started = await call({ url: url, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: state.mode });
+      var started = await call({ url: url, owns: true, count: state.mode === "clips" ? +$("clipsCount").value : 3, maxSeconds: state.maxSeconds, mode: state.mode });
       var data = await track(started.jobId, msg, "Starting");
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
       state.moments = data.moments || [];
@@ -191,6 +191,7 @@ window.Clips = (function () {
       '<label for="clipsLength" id="clipsLengthLabel">Total length</label>' +
       '<select id="clipsLength"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option></select>' +
       '<label class="th-check"><input id="clipsOwns" type="checkbox"> I own this video or have permission to use it</label>' +
+      '<div id="clipsCountBox" class="hidden"><label for="clipsCount">How many clips?</label><select id="clipsCount"><option value="1">1 clip</option><option value="2">2 clips</option><option value="3" selected>3 clips</option></select></div>' +
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
       '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsResults"></div>';
     $("clipsFind").addEventListener("click", find);
@@ -202,8 +203,9 @@ window.Clips = (function () {
       r.addEventListener("change", function () {
         box.querySelectorAll(".th-sizes .th-size").forEach(function (l) { l.classList.toggle("on", l.contains(r) ? r.checked : !r.checked); });
         var reel = r.value === "reel";
+        $("clipsCountBox").classList.toggle("hidden", reel);
         $("clipsLengthLabel").textContent = reel ? "Total length" : "Longest clip";
-        $("clipsModeHelp").textContent = reel ? "One short video made from the best parts of your video, joined together." : "Up to 3 separate clips, each one unbroken piece of the video.";
+        $("clipsModeHelp").textContent = reel ? "One short video made from the best parts of your video, joined together." : "Separate clips, each one unbroken piece of the video. You choose how many (up to 3, one credit charge covers all).";
       });
     });
     $("clipsResults").addEventListener("click", function (e) {
