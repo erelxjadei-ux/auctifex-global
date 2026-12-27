@@ -314,8 +314,8 @@ function cleanReel(raw, duration, maxLen, sil = []) {
   };
 }
 
-async function askGemini(audioB64, duration, count, maxLen, reel) {
-  const prompt = reel ?
+async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride) {
+  const prompt = promptOverride ? promptOverride : reel ?
     "You are an editor making ONE short highlights video from this recording (" + mmss(duration) + " long). " +
     "Listen and pick 3 to 6 of the most interesting short moments from different places in the recording, in the order they happen. " +
     "Each moment must start at the beginning of a sentence and end at the end of one, and be between 5 and 25 seconds. " +
@@ -358,6 +358,27 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
     }
   }
   throw new Error("The AI service is busy (" + last + "). Please try again in a minute.");
+}
+
+// Subtitles for seconds the user added by making a clip longer (the first search only wrote lines for the original part)
+async function transcribeGap(src, a, b, dir) {
+  const f = path.join(dir, "gap-" + Math.round(a * 10) + ".mp3");
+  await ffmpeg(["-y", "-ss", String(a), "-t", String(b - a), "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", f], b - a, () => {});
+  const prompt = "Transcribe the speech in this audio as subtitle lines of 3 to 7 words each, in the language spoken. " +
+    "Reply with only a JSON array: [{\"start\":number,\"end\":number,\"text\":\"the words spoken\"}], with times in seconds from the beginning of THIS audio. If nobody speaks, reply [].";
+  const raw = await askGemini(fs.readFileSync(f).toString("base64"), b - a, 1, 60, false, prompt);
+  let list; try { list = JSON.parse(raw); } catch { const m = String(raw).match(/\[[\s\S]*\]/); try { list = m && JSON.parse(m[0]); } catch { list = []; } }
+  if (!Array.isArray(list)) return [];
+  return list.map(l => ({ start: Number(l.start) + a, end: Number(l.end) + a, text: l.text }));
+}
+
+// Finds the ranges a part was extended by, compared with what the AI first wrote subtitles for
+function extensions(part, orig) {
+  const out = [];
+  if (!orig || !(orig.start >= 0) || !(orig.end > orig.start)) return out;
+  if (orig.start - part.start >= 1) out.push([part.start, Math.min(orig.start, part.end)]);
+  if (part.end - orig.end >= 1) out.push([Math.max(orig.end, part.start), part.end]);
+  return out.filter(([a, b]) => b - a >= 1);
 }
 
 class HttpError extends Error { constructor(msg, status) { super(msg); this.status = status || 400; } }
@@ -483,8 +504,19 @@ async function runCut(body, report) {
     const out = path.join(dir, "clip.mp4");
     report(1, "Getting your video");
     const src = await getSource(String(body.url || ""), f => report(1 + f * 29, "Getting your video"));
-    report(30, "Cutting your clip");
-    await cutParts(src, out, parts, body.vertical === true, body.captions === true, f => report(30 + f * 68, body.captions === true ? "Cutting and adding subtitles" : "Cutting your clip"));
+    if (body.captions === true && GEMINI_KEY && Array.isArray(body.orig)) {
+      report(30, "Writing subtitles for the new seconds");
+      let gaps = 0;
+      for (let i = 0; i < parts.length; i++) {
+        for (const [a, b] of extensions(parts[i], body.orig[i])) {
+          if (gaps++ >= 4) break;
+          try { parts[i].lines = cleanLines((parts[i].lines || []).concat(await transcribeGap(src, a, b, dir)), parts[i].start, parts[i].end).sort((x, y) => x.start - y.start); }
+          catch (e) { console.error("gap subtitles failed:", e.message); } // the clip is still made, just without them
+        }
+      }
+    }
+    report(31, "Cutting your clip");
+    await cutParts(src, out, parts, body.vertical === true, body.captions === true, f => report(31 + f * 67, body.captions === true ? "Cutting and adding subtitles" : "Cutting your clip"));
     return { dir, out };
   } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
 }

@@ -104,6 +104,7 @@ Deno.serve(async (req) => {
         body: JSON.stringify({
           async: true, owner: userId, analysisId: String(body.analysisId || ""), url: source, start: Number(body.start), end: Number(body.end),
           parts: Array.isArray(body.parts) ? body.parts.slice(0, 8) : undefined,
+          orig: Array.isArray(body.orig) ? body.orig.slice(0, 8).map((o: any) => ({ start: Number(o.start), end: Number(o.end) })) : undefined,
           lines: Array.isArray(body.lines) ? body.lines.slice(0, 120) : undefined,
           captions: body.captions === true, vertical: body.vertical === true,
         }),

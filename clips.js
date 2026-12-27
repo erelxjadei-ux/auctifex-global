@@ -78,6 +78,7 @@ window.Clips = (function () {
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
       state.moments = data.moments || [];
       state.reel = data.reel || null;
+      (state.reel ? state.reel.parts : state.moments).forEach(function (p) { p.os = p.start; p.oe = p.end; }); // remember what the AI wrote subtitles for
       var n = state.reel ? 1 : state.moments.length;
       showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       render();
@@ -140,7 +141,7 @@ window.Clips = (function () {
           '<button type="button" class="secondary-btn clip-line-del" data-p="' + pi + '" data-l="' + li + '" aria-label="Remove this subtitle line">x</button></div>';
       });
     });
-    h += '<p class="welcome-description">Fix any wrong word in the subtitles. If you make a clip longer than it was, the new seconds will have no subtitles.</p>';
+    h += '<p class="welcome-description">Fix any wrong word in the subtitles. If you make a clip longer, subtitles for the new seconds are written for you when you make the clip (it takes a little longer).</p>';
     card.querySelector(".clip-edit-body").innerHTML = h;
   }
   function refreshEdits() {
@@ -168,7 +169,7 @@ window.Clips = (function () {
     var m = state.reel ? { parts: state.reel.parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
     btn.disabled = true;
     try {
-      var started = await call({ action: "cut_start", analysisId: state.analysisId, url: state.url, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
+      var started = await call({ action: "cut_start", analysisId: state.analysisId, url: state.url, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, orig: (m.parts || [m]).map(function (p) { return { start: p.os, end: p.oe }; }), vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
       await track(started.jobId, msg, "Starting");
       // Fetch directly: the helper turns video replies into text, which breaks the file
       var sess = await supabaseClient.auth.getSession();
