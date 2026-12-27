@@ -29,6 +29,7 @@ const R2_BUCKET = (Deno.env.get("R2_BUCKET") || "").trim();
 const R2_KEY = Deno.env.get("R2_ACCESS_KEY_ID") || "";
 const R2_SECRET = Deno.env.get("R2_SECRET_ACCESS_KEY") || "";
 const r2Ready = Boolean(R2_ACCOUNT && R2_BUCKET && R2_KEY && R2_SECRET);
+const MAX_UPLOADS_PER_DAY = 5;
 const UPLOAD_KEY = /^u\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|mov|webm|mkv|m4v)$/;
 async function r2Url(method: "GET" | "PUT" | "DELETE", key: string, seconds: number): Promise<string> {
   const client = new AwsClient({ accessKeyId: R2_KEY, secretAccessKey: R2_SECRET, service: "s3", region: "auto" });
@@ -96,11 +97,19 @@ Deno.serve(async (req) => {
           const { data: spend, error: spendError } = await admin.rpc("spend_credits", {
             p_request: jobId, p_user: userId, p_tool: "clips", p_cost: cost,
           });
-          if (spendError) return send({ status: "running", percent: 99, stage: "Finishing" }); // another check is charging; the next one will see it
-          if (!spend?.allowed) return send({ ...out, status: "error", error: `Not enough credits. This video needs ${cost}.` });
-          await admin.rpc("finish_spend", { p_request: jobId });
-          await fetch(`${server}/job/${jobId}/charged`, { method: "POST", headers: hdr, body: JSON.stringify({ cost }) });
-          job.cost = cost;
+          let paid = cost;
+          if (spendError) {
+            // The job id can only be charged once. If it already was, carry on; otherwise another check is charging right now.
+            const { data: done } = await admin.from("usage").select("cost").eq("request_id", jobId).eq("user_id", userId).maybeSingle();
+            if (!done) return send({ status: "running", percent: 99, stage: "Finishing" });
+            paid = Number(done.cost) || cost;
+          } else if (!spend?.allowed) {
+            return send({ ...out, status: "error", error: `Not enough credits. This video needs ${cost}.` });
+          } else {
+            await admin.rpc("finish_spend", { p_request: jobId });
+          }
+          await fetch(`${server}/job/${jobId}/charged`, { method: "POST", headers: hdr, body: JSON.stringify({ cost: paid }) });
+          job.cost = paid;
         }
         return send({ ...out, success: true, cost: job.cost, minutes: job.result.minutes, duration: job.result.duration, moments: job.result.moments, reel: job.result.reel });
       }
@@ -115,6 +124,12 @@ Deno.serve(async (req) => {
       if (!["mp4", "mov", "webm", "mkv", "m4v"].includes(ext)) return send({ error: "Please choose an mp4, mov, webm, mkv or m4v video." }, 400);
       const size = Number(body.size) || 0;
       if (size <= 0 || size > 500 * 1024 * 1024) return send({ error: "Videos can be at most 500 MB." }, 400);
+      // Daily cap on uploads per person, kept in their private account data
+      const today = new Date().toISOString().slice(0, 10);
+      const meta = (who.user.app_metadata || {}) as Record<string, any>;
+      const used = meta.clips_uploads?.day === today ? Number(meta.clips_uploads.n) || 0 : 0;
+      if (used >= MAX_UPLOADS_PER_DAY) return send({ error: `You can upload ${MAX_UPLOADS_PER_DAY} videos a day. Try again tomorrow, or paste a link instead.` }, 429);
+      await admin.auth.admin.updateUserById(userId, { app_metadata: { ...meta, clips_uploads: { day: today, n: used + 1 } } });
       const objectKey = `u/${userId}/${crypto.randomUUID()}.${ext}`;
       return send({ key: objectKey, putUrl: await r2Url("PUT", objectKey, 3600) });
     }
