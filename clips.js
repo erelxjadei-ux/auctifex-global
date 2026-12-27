@@ -1,8 +1,8 @@
 // AUCTIFEX Clips (W.F 79): paste a video link, get the best moments, make clips.
 // Uses app.js helpers: $, supabaseClient, showMessage, copyText, toast, go.
 window.Clips = (function () {
-  var MAX_CUTS = 6;
-  var state = { analysisId: "", cuts: 0, url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
+  var MAX_CUTS = 6, MAX_UPLOAD = 500 * 1024 * 1024;
+  var state = { upload: "", analysisId: "", cuts: 0, url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
@@ -57,14 +57,35 @@ window.Clips = (function () {
     return (error && error.message) || "Something went wrong.";
   }
 
+  // Sends the phone's video straight to storage with a short-lived signed link, showing real upload progress
+  async function uploadFile(file, msg) {
+    var d = await call({ action: "upload_start", name: file.name, size: file.size });
+    var bar = makeBar(msg);
+    try {
+      bar.set(0, "Uploading your video");
+      await new Promise(function (ok, bad) {
+        var x = new XMLHttpRequest();
+        x.open("PUT", d.putUrl);
+        x.upload.onprogress = function (e) { if (e.lengthComputable) bar.set(Math.min(99, Math.round(e.loaded / e.total * 100)), "Uploading your video"); };
+        x.onload = function () { x.status >= 200 && x.status < 300 ? ok() : bad(new Error("The upload failed (" + x.status + "). Please try again.")); };
+        x.onerror = function () { bad(new Error("The upload was interrupted. Check your connection and try again.")); };
+        x.send(file);
+      });
+    } finally { bar.remove(); }
+    return d.key;
+  }
+
   async function find() {
     if (state.busy) return;
     var msg = $("clipsMessage");
     if (!currentUser) { requireLogin("Log in to make clips.", "home"); return; }
-    var url = $("clipsUrl").value.trim();
-    if (!/^https:\/\//i.test(url)) return showMessage(msg, "Paste a full link that starts with https://");
+    var fromFile = document.querySelector('input[name="clipsSrc"]:checked').value === "file";
+    var url = fromFile ? "" : $("clipsUrl").value.trim(), file = fromFile ? $("clipsFile").files[0] : null;
+    if (fromFile && !file) return showMessage(msg, "Choose a video from your phone first.");
+    if (fromFile && file.size > MAX_UPLOAD) return showMessage(msg, "That video is over 500 MB. Please choose a smaller one.");
+    if (!fromFile && !/^https:\/\//i.test(url)) return showMessage(msg, "Paste a full link that starts with https://");
     if (!$("clipsOwns").checked) return showMessage(msg, "Please confirm you have the right to use this video.");
-    state.busy = true; state.url = url;
+    state.busy = true; state.url = url; state.upload = "";
     state.maxSeconds = +$("clipsLength").value;
     state.mode = document.querySelector('input[name="clipsMode"]:checked').value;
     state.reel = null; state.moments = [];
@@ -72,7 +93,8 @@ window.Clips = (function () {
     $("clipsResults").innerHTML = "";
     try {
       showMessage(msg, "Starting...", "success");
-      var started = await call({ url: url, owns: true, count: state.mode === "clips" ? +$("clipsCount").value : 3, maxSeconds: state.maxSeconds, mode: state.mode });
+      if (fromFile) state.upload = await uploadFile(file, msg);
+      var started = await call({ url: url, upload: state.upload || undefined, owns: true, count: state.mode === "clips" ? +$("clipsCount").value : 3, maxSeconds: state.maxSeconds, mode: state.mode });
       var data = await track(started.jobId, msg, "Starting");
       state.analysisId = started.jobId; state.cuts = 0; state.duration = data.duration || 0;
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
@@ -169,7 +191,7 @@ window.Clips = (function () {
     var m = state.reel ? { parts: state.reel.parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
     btn.disabled = true;
     try {
-      var started = await call({ action: "cut_start", analysisId: state.analysisId, url: state.url, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, orig: (m.parts || [m]).map(function (p) { return { start: p.os, end: p.oe }; }), vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
+      var started = await call({ action: "cut_start", analysisId: state.analysisId, url: state.url, upload: state.upload || undefined, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, orig: (m.parts || [m]).map(function (p) { return { start: p.os, end: p.oe }; }), vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
       await track(started.jobId, msg, "Starting");
       // Fetch directly: the helper turns video replies into text, which breaks the file
       var sess = await supabaseClient.auth.getSession();
@@ -231,9 +253,14 @@ window.Clips = (function () {
     if (!box || box.dataset.ready) return;
     box.dataset.ready = "1";
     box.innerHTML =
+      '<label>Where is your video?</label>' +
+      '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsSrc" value="link" checked hidden>Paste a link</label><label class="th-size"><input type="radio" name="clipsSrc" value="file" hidden>Upload from phone</label></div>' +
+      '<div id="clipsFileBox" class="hidden"><label for="clipsFile">Video from your phone</label><input id="clipsFile" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*">' +
+      '<p class="welcome-description">Up to 500 MB and 60 minutes. Best on Wi-Fi. Your upload is deleted after 7 days.</p></div>' +
+      '<div id="clipsLinkBox">' +
       '<label for="clipsUrl">Video link</label>' +
       '<input id="clipsUrl" type="url" placeholder="https://… (Drive, Dropbox, YouTube, TikTok…)" autocomplete="off">' +
-      '<p class="welcome-description">Works with Google Drive, Dropbox and direct video links. Make sure the link is public ("anyone with the link"). YouTube, TikTok, Instagram, Facebook and X links also work but are <b>experimental</b> and may be blocked by the site. Videos up to 60 minutes work best, with clear speech such as sermons, podcasts and lectures.</p><p id="clipsSocialNote" class="message hidden">Experimental: this site sometimes blocks downloads. If it fails, use a Google Drive link instead.</p>' +
+      '<p class="welcome-description">Works with Google Drive, Dropbox and direct video links. Make sure the link is public ("anyone with the link"). YouTube, TikTok, Instagram, Facebook and X links also work but are <b>experimental</b> and may be blocked by the site. Videos up to 60 minutes work best, with clear speech such as sermons, podcasts and lectures.</p><p id="clipsSocialNote" class="message hidden">Experimental: this site sometimes blocks downloads. If it fails, use a Google Drive link instead.</p></div>' +
       '<label>What do you want?</label>' +
       '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsMode" value="reel" checked hidden>Highlights reel</label><label class="th-size"><input type="radio" name="clipsMode" value="clips" hidden>Separate clips</label></div>' +
       '<p id="clipsModeHelp" class="welcome-description">One short video made from the best parts of your video, joined together.</p>' +
@@ -244,6 +271,14 @@ window.Clips = (function () {
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
       '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsResults"></div>';
     $("clipsFind").addEventListener("click", find);
+    box.querySelectorAll('input[name="clipsSrc"]').forEach(function (r) {
+      r.addEventListener("change", function () {
+        var file = r.value === "file";
+        box.querySelectorAll('input[name="clipsSrc"]').forEach(function (x) { x.parentNode.classList.toggle("on", x.checked); });
+        $("clipsFileBox").classList.toggle("hidden", !file);
+        $("clipsLinkBox").classList.toggle("hidden", file);
+      });
+    });
     $("clipsUrl").addEventListener("input", function () {
       var social = /^https?:\/\/([^\/]+\.)?(youtube\.com|youtu\.be|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|x\.com|twitter\.com)(\/|$)/i.test($("clipsUrl").value.trim());
       $("clipsSocialNote").classList.toggle("hidden", !social);

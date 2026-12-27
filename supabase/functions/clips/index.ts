@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { AwsClient } from "https://esm.sh/aws4fetch@1.0.20";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -20,6 +21,19 @@ function directLink(raw: string): string {
     return u.toString();
   }
   return u.toString();
+}
+
+// Phone uploads go straight from the phone to Cloudflare R2 using short-lived signed links
+const R2_ACCOUNT = (Deno.env.get("R2_ACCOUNT_ID") || "").match(/[0-9a-f]{32}/i)?.[0] || "";
+const R2_BUCKET = (Deno.env.get("R2_BUCKET") || "").trim();
+const R2_KEY = Deno.env.get("R2_ACCESS_KEY_ID") || "";
+const R2_SECRET = Deno.env.get("R2_SECRET_ACCESS_KEY") || "";
+const r2Ready = Boolean(R2_ACCOUNT && R2_BUCKET && R2_KEY && R2_SECRET);
+const UPLOAD_KEY = /^u\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|mov|webm|mkv|m4v)$/;
+async function r2Url(method: "GET" | "PUT", key: string, seconds: number): Promise<string> {
+  const client = new AwsClient({ accessKeyId: R2_KEY, secretAccessKey: R2_SECRET, service: "s3", region: "auto" });
+  const target = `https://${R2_ACCOUNT}.r2.cloudflarestorage.com/${R2_BUCKET}/${key}?X-Amz-Expires=${seconds}`;
+  return (await client.sign(new Request(target, { method }), { aws: { signQuery: true } })).url;
 }
 
 Deno.serve(async (req) => {
@@ -50,6 +64,10 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const action = String(body.action || "start");
     const hdr = { "Content-Type": "application/json", "x-api-key": key };
+    const now = Date.now();
+    const planCredits = Math.max(0, ...["clips", "all"].map((k) =>
+      account.pro?.[k] && new Date(account.pro[k].until).getTime() > now ? Number(account.pro[k].credits) || 0 : 0));
+    const available = Math.max(account.credits_remaining || 0, planCredits);
 
     // ---- Progress, results and the finished file: always checked against the owner ----
     if (action === "status" || action === "file") {
@@ -88,13 +106,31 @@ Deno.serve(async (req) => {
       return send(out);
     }
 
+    // ---- Phone upload: hand out a signed link the phone can send the video to ----
+    if (action === "upload_start") {
+      if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);
+      if (available < 1) return send({ error: "You need at least 1 credit. See Plans & credits in the menu." }, 402);
+      const ext = String(body.name || "").split(".").pop()?.toLowerCase() || "";
+      if (!["mp4", "mov", "webm", "mkv", "m4v"].includes(ext)) return send({ error: "Please choose an mp4, mov, webm, mkv or m4v video." }, 400);
+      const size = Number(body.size) || 0;
+      if (size <= 0 || size > 500 * 1024 * 1024) return send({ error: "Videos can be at most 500 MB." }, 400);
+      const objectKey = `u/${userId}/${crypto.randomUUID()}.${ext}`;
+      return send({ key: objectKey, putUrl: await r2Url("PUT", objectKey, 3600) });
+    }
+
     // ---- Starting a job ----
     let source: string;
-    try {
-      source = directLink(String(body.url || "").trim());
-      if (new URL(source).protocol !== "https:") throw new Error();
-    } catch {
-      return send({ error: "Paste a full https link to the video." }, 400);
+    if (body.upload) {
+      const objectKey = String(body.upload);
+      if (!r2Ready || !objectKey.startsWith(`u/${userId}/`) || !UPLOAD_KEY.test(objectKey)) return send({ error: "That upload was not found." }, 400);
+      source = await r2Url("GET", objectKey, 7200);
+    } else {
+      try {
+        source = directLink(String(body.url || "").trim());
+        if (new URL(source).protocol !== "https:") throw new Error();
+      } catch {
+        return send({ error: "Paste a full https link to the video." }, 400);
+      }
     }
     if (body.owns !== true) return send({ error: "Please confirm you have the right to use this video." }, 400);
 
@@ -115,10 +151,6 @@ Deno.serve(async (req) => {
     }
 
     // action "start": find the best moments (credits are taken when it finishes, and only if it works)
-    const now = Date.now();
-    const planCredits = Math.max(0, ...["clips", "all"].map((k) =>
-      account.pro?.[k] && new Date(account.pro[k].until).getTime() > now ? Number(account.pro[k].credits) || 0 : 0));
-    const available = Math.max(account.credits_remaining || 0, planCredits);
     if (available < 1) return send({ error: "You need at least 1 credit. See Plans & credits in the menu." }, 402);
 
     const r = await fetch(`${server}/analyze`, {
