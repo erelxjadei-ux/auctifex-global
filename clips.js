@@ -187,7 +187,7 @@ window.Clips = (function () {
     box.innerHTML =
       '<label for="clipsUrl">Video link</label>' +
       '<input id="clipsUrl" type="url" placeholder="https://… (Drive, Dropbox, YouTube, TikTok…)" autocomplete="off">' +
-      '<p class="welcome-description">Works with Google Drive, Dropbox and direct video links. Make sure the link is public ("anyone with the link"). YouTube, TikTok, Instagram, Facebook and X links also work but are <b>experimental</b> and may be blocked by the site. Videos up to 30 minutes work best, with clear speech such as sermons, podcasts and lectures.</p><p id="clipsSocialNote" class="message hidden">Experimental: this site sometimes blocks downloads. If it fails, use a Google Drive link instead.</p>' +
+      '<p class="welcome-description">Works with Google Drive, Dropbox and direct video links. Make sure the link is public ("anyone with the link"). YouTube, TikTok, Instagram, Facebook and X links also work but are <b>experimental</b> and may be blocked by the site. Videos up to 60 minutes work best, with clear speech such as sermons, podcasts and lectures.</p><p id="clipsSocialNote" class="message hidden">Experimental: this site sometimes blocks downloads. If it fails, use a Google Drive link instead.</p>' +
       '<label>What do you want?</label>' +
       '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsMode" value="reel" checked hidden>Highlights reel</label><label class="th-size"><input type="radio" name="clipsMode" value="clips" hidden>Separate clips</label></div>' +
       '<p id="clipsModeHelp" class="welcome-description">One short video made from the best parts of your video, joined together.</p>' +
