@@ -1516,3 +1516,5 @@ a { color: var(--accent); }
 #clipsSections input[type="text"] { width: 100%; box-sizing: border-box; }
 /* W.F 95: the top banner stays in place while scrolling */
 .site-header { position: sticky; top: 0; z-index: 50; background: var(--bg-a); }
+/* W.F 96: no blur on the banner (it left a blurred box on some phones) */
+.site-header { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; transform: none; }
