@@ -45,20 +45,22 @@ async function checkUrl(raw) {
   return u;
 }
 
-async function download(rawUrl, dest, hops = 0) {
+async function download(rawUrl, dest, hops = 0, onProgress) {
   if (hops > 4) throw new Error("Too many redirects.");
   const u = await checkUrl(rawUrl);
   return new Promise((resolve, reject) => {
     const req = https.get(u, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
-        return resolve(download(new URL(res.headers.location, u).toString(), dest, hops + 1));
+        return resolve(download(new URL(res.headers.location, u).toString(), dest, hops + 1, onProgress));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error("Could not download the video (" + res.statusCode + ").")); }
       let size = 0;
+      const known = parseInt(res.headers["content-length"], 10) || 0;
       const out = fs.createWriteStream(dest);
       res.on("data", chunk => {
         size += chunk.length;
+        if (onProgress) onProgress(known ? Math.min(0.99, size / known) : Math.min(0.9, size / (300 * 1024 * 1024)));
         if (size > MAX_SOURCE_BYTES) { req.destroy(new Error("The video file is too large.")); }
       });
       res.pipe(out);
@@ -70,9 +72,15 @@ async function download(rawUrl, dest, hops = 0) {
   });
 }
 
-function ffmpeg(args) {
+// onFrac(0..1) is called as ffmpeg reports how much of `total` seconds it has finished
+function ffmpeg(args, total, onFrac) {
   return new Promise((resolve, reject) => {
-    const p = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+    const withProgress = typeof onFrac === "function" && total > 0;
+    const p = spawn("ffmpeg", withProgress ? ["-progress", "pipe:1", "-nostats", ...args] : args, { stdio: ["ignore", withProgress ? "pipe" : "ignore", "pipe"] });
+    if (withProgress) p.stdout.on("data", d => {
+      const m = String(d).match(/out_time_(?:us|ms)=(\d+)/g);
+      if (m) { const v = parseInt(m[m.length - 1].split("=")[1], 10); if (v >= 0) onFrac(Math.min(1, v / 1e6 / total)); }
+    });
     let err = "";
     p.stderr.on("data", d => { err = (err + d).slice(-2000); });
     const timer = setTimeout(() => p.kill("SIGKILL"), 10 * 60 * 1000);
@@ -98,13 +106,23 @@ function friendlyYtError(text) {
   return "Could not get that video from the link. This feature is experimental. Please try a Google Drive link instead.";
 }
 
-function runYtDlp(url, dir) {
+function runYtDlp(url, dir, onProgress) {
   return new Promise((resolve, reject) => {
     const args = ["--no-playlist", "--no-warnings", "--max-filesize", "1500M", "--match-filters", "duration <= 1800",
       "-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4",
       "--socket-timeout", "30", "--retries", "2", "--js-runtimes", "node", "--remote-components", "ejs:github",
-      "-o", path.join(dir, "dl.%(ext)s"), url];
-    const p = spawn("yt-dlp", args, { stdio: ["ignore", "ignore", "pipe"] });
+      "--newline", "--progress-template", "download:%(progress._percent_str)s", "-o", path.join(dir, "dl.%(ext)s"), url];
+    const p = spawn("yt-dlp", args, { stdio: ["ignore", "pipe", "pipe"] });
+    // yt-dlp downloads video then audio, so the percent runs 0-100 twice; blend both into one bar
+    let phase = 0, last = 0;
+    p.stdout.on("data", d => {
+      for (const m of String(d).matchAll(/(\d+(?:\.\d+)?)%/g)) {
+        const pct = parseFloat(m[1]);
+        if (pct + 30 < last) phase = Math.min(phase + 1, 1);
+        last = pct;
+        if (onProgress) onProgress(Math.min(0.99, (phase * 100 + pct) / 200));
+      }
+    });
     let err = "";
     p.stderr.on("data", d => { err = (err + d).slice(-3000); });
     const timer = setTimeout(() => p.kill("SIGKILL"), 6 * 60 * 1000);
@@ -118,32 +136,33 @@ function runYtDlp(url, dir) {
   });
 }
 
-async function fetchInto(rawUrl, dest) {
+async function fetchInto(rawUrl, dest, onProgress) {
   let u;
   try { u = new URL(rawUrl); } catch { throw new Error("That link is not valid."); }
   if (u.protocol !== "https:") throw new Error("Only https links are allowed.");
   if (SOCIAL_HOST.test(u.hostname)) {
     const tmp = path.dirname(dest);
-    const file = await runYtDlp(u.toString(), tmp);
+    const file = await runYtDlp(u.toString(), tmp, onProgress);
     fs.renameSync(file, dest);
     return;
   }
-  await download(rawUrl, dest);
+  await download(rawUrl, dest, 0, onProgress);
 }
 
 // Downloads once and keeps the file for a while, so finding moments and cutting clips do not fetch the video twice
-async function getSource(rawUrl) {
+async function getSource(rawUrl, onProgress) {
   const key = crypto.createHash("sha1").update(String(rawUrl)).digest("hex");
   const dir = path.join(CACHE_DIR, key), file = path.join(dir, "source");
   if (fs.existsSync(file) && Date.now() - fs.statSync(file).mtimeMs < CACHE_MINUTES * 60000) {
     fs.utimesSync(file, new Date(), new Date());
+    if (onProgress) onProgress(1);
     return file;
   }
-  if (inflight.has(key)) return inflight.get(key);
+  if (inflight.has(key)) { const r = await inflight.get(key); if (onProgress) onProgress(1); return r; }
   const job = (async () => {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
-    try { await impl.fetchInto(rawUrl, file); return file; }
+    try { await impl.fetchInto(rawUrl, file, onProgress); if (onProgress) onProgress(1); return file; }
     catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
   })();
   inflight.set(key, job);
@@ -335,42 +354,58 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
   throw new Error("The AI service is busy (" + last + "). Please try again in a minute.");
 }
 
-async function analyze(req, res) {
-  const body = await readBody(req);
+class HttpError extends Error { constructor(msg, status) { super(msg); this.status = status || 400; } }
+
+// Finds the best moments. report(percent, stage) is called as it goes.
+async function runAnalyze(body, report) {
   const count = Math.max(1, Math.min(6, parseInt(body.count, 10) || 3));
   const maxLen = Math.max(20, Math.min(MAX_CLIP_SECONDS, parseInt(body.maxSeconds, 10) || 60));
   const maxMinutes = Math.max(1, Math.min(30, parseInt(body.maxMinutes, 10) || 30));
-  if (!GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." });
-  if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." });
-  running++;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "an-"));
   try {
     const audio = path.join(dir, "audio.mp3");
-    const src = await getSource(String(body.url || ""));
+    report(1, "Getting your video");
+    const src = await getSource(String(body.url || ""), f => report(1 + f * 34, "Getting your video"));
     const duration = await probeSeconds(src);
-    if (duration > MAX_SOURCE_SECONDS) return json(res, 400, { error: "Videos can be at most 30 minutes." });
-    if (Math.ceil(duration / 60) > maxMinutes) return json(res, 400, { error: "This video is " + Math.ceil(duration / 60) + " minutes long, which is more than your credits cover." });
-    await ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", audio]);
+    if (duration > MAX_SOURCE_SECONDS) throw new HttpError("Videos can be at most 30 minutes.", 400);
+    if (Math.ceil(duration / 60) > maxMinutes) throw new HttpError("This video is " + Math.ceil(duration / 60) + " minutes long, which is more than your credits cover.", 400);
+    report(35, "Preparing the audio");
+    await ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", audio], duration, f => report(35 + f * 10, "Preparing the audio"));
     const b64 = fs.readFileSync(audio).toString("base64");
     const reel = body.mode === "reel";
-    const [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel), detectSilences(audio)]);
-    if (reel) return json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), reel: cleanReel(answer, duration, maxLen, sil) });
+    // The AI gives no progress of its own, so this part eases from 45% toward 92% as time passes
+    const t0 = Date.now();
+    const timer = setInterval(() => report(45 + 47 * (1 - Math.exp(-(Date.now() - t0) / 40000)), "Listening and picking the best moments"), 1000);
+    let answer, sil;
+    try { [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel), detectSilences(audio)]); }
+    finally { clearInterval(timer); }
+    report(94, "Finishing");
+    const base = { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60) };
+    if (reel) return { ...base, reel: cleanReel(answer, duration, maxLen, sil) };
     const moments = cleanMoments(answer, duration, count, maxLen, sil);
-    if (!moments.length) return json(res, 422, { error: "No clear moments were found in this video." });
-    json(res, 200, { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), moments });
-  } catch (e) {
-    json(res, 400, { error: e.message });
+    if (!moments.length) throw new HttpError("No clear moments were found in this video.", 422);
+    return { ...base, moments };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-    running--;
   }
 }
 
+async function analyze(req, res) {
+  const body = await readBody(req);
+  if (!GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." });
+  if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." });
+  running++;
+  try { json(res, 200, await runAnalyze(body, () => {})); }
+  catch (e) { json(res, e.status || 400, { error: e.message }); }
+  finally { running--; }
+}
+
 function readBody(req) {
+  if (req._body) return Promise.resolve(req._body);
   return new Promise((resolve, reject) => {
     let data = "";
     req.on("data", c => { data += c; if (data.length > 300000) { reject(new Error("Request too large.")); req.destroy(); } });
-    req.on("end", () => { try { resolve(JSON.parse(data || "{}")); } catch { reject(new Error("Bad request.")); } });
+    req.on("end", () => { try { req._body = JSON.parse(data || "{}"); resolve(req._body); } catch { reject(new Error("Bad request.")); } });
   });
 }
 
@@ -395,7 +430,7 @@ function writeAss(file, lines, offset, vertical) {
 }
 
 // Cuts one piece, or several pieces joined into one video. All pieces use identical settings so joining is lossless.
-async function cutParts(src, out, parts, vertical, captions) {
+async function cutParts(src, out, parts, vertical, captions, onFrac) {
   const enc = ["-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-movflags", "+faststart"];
   const dir = path.dirname(out);
   const filterFor = (p, i) => {
@@ -408,13 +443,15 @@ async function cutParts(src, out, parts, vertical, captions) {
     return ["-vf", f];
   };
   if (parts.length === 1) {
-    await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, "-t", String(parts[0].end - parts[0].start), ...filterFor(parts[0], 0), ...enc, out]);
+    await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, "-t", String(parts[0].end - parts[0].start), ...filterFor(parts[0], 0), ...enc, out], parts[0].end - parts[0].start, onFrac);
     return;
   }
-  const list = [];
+  const list = [], totalLen = parts.reduce((t, p) => t + (p.end - p.start), 0);
+  let doneLen = 0;
   for (let i = 0; i < parts.length; i++) {
-    const f = path.join(dir, "part" + i + ".mp4");
-    await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, "-t", String(parts[i].end - parts[i].start), ...filterFor(parts[i], i), ...enc, f]);
+    const f = path.join(dir, "part" + i + ".mp4"), len = parts[i].end - parts[i].start;
+    await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, "-t", String(len), ...filterFor(parts[i], i), ...enc, f], len, fr => { if (onFrac) onFrac((doneLen + fr * len) / totalLen * 0.97); });
+    doneLen += len;
     list.push("file '" + f + "'");
   }
   fs.writeFileSync(path.join(dir, "list.txt"), list.join("\n"));
@@ -431,32 +468,101 @@ function readParts(body) {
   return parts;
 }
 
-async function cut(req, res) {
-  const body = await readBody(req);
+// Makes the clip file. The caller deletes `dir` when finished.
+async function runCut(body, report) {
   const parts = readParts(body);
-  if (!parts) return json(res, 400, { error: "Give valid start and end times. A clip can be at most 3 minutes in total." });
-  if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." });
-  running++;
+  if (!parts) throw new HttpError("Give valid start and end times. A clip can be at most 3 minutes in total.", 400);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clip-"));
   try {
     const out = path.join(dir, "clip.mp4");
-    const src = await getSource(String(body.url || ""));
-    await cutParts(src, out, parts, body.vertical === true, body.captions === true);
+    report(1, "Getting your video");
+    const src = await getSource(String(body.url || ""), f => report(1 + f * 29, "Getting your video"));
+    report(30, "Cutting your clip");
+    await cutParts(src, out, parts, body.vertical === true, body.captions === true, f => report(30 + f * 68, body.captions === true ? "Cutting and adding subtitles" : "Cutting your clip"));
+    return { dir, out };
+  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+}
+
+async function cut(req, res) {
+  const body = await readBody(req);
+  if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." });
+  running++;
+  try {
+    const { dir, out } = await runCut(body, () => {});
     const stat = fs.statSync(out);
     res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size });
     fs.createReadStream(out).pipe(res).on("close", () => fs.rmSync(dir, { recursive: true, force: true }));
-  } catch (e) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    json(res, 400, { error: e.message });
-  } finally {
-    running--;
+  } catch (e) { json(res, e.status || 400, { error: e.message }); }
+  finally { running--; }
+}
+
+// ---- Background jobs with live progress. The app asks "how far along is job X?" every second or two ----
+const jobs = new Map();
+const JOB_KEEP_MS = 20 * 60 * 1000;
+
+function startJob(type, owner, body) {
+  const job = { id: crypto.randomUUID(), type, owner: String(owner || ""), status: "running", percent: 0, stage: "Starting", result: null, error: "", charged: false, cost: 0, file: null, dir: null, createdAt: Date.now() };
+  jobs.set(job.id, job);
+  const report = (p, stage) => { job.percent = Math.max(job.percent, Math.min(99, Math.round(p))); if (stage) job.stage = stage; };
+  running++;
+  (async () => {
+    try {
+      if (type === "analyze") job.result = await runAnalyze(body, report);
+      else { const r = await runCut(body, report); job.file = r.out; job.dir = r.dir; }
+      job.percent = 100; job.stage = "Done"; job.status = "done";
+    } catch (e) { job.status = "error"; job.error = e.message || "Something went wrong."; }
+    finally { running--; }
+  })();
+  return job;
+}
+
+function cleanJobs() {
+  const now = Date.now();
+  for (const [id, j] of jobs) {
+    if (now - j.createdAt > JOB_KEEP_MS) { if (j.dir) fs.rmSync(j.dir, { recursive: true, force: true }); jobs.delete(id); }
   }
+}
+if (require.main === module) setInterval(cleanJobs, 60000).unref();
+
+function jobView(j) {
+  return { id: j.id, owner: j.owner, status: j.status, percent: j.percent, stage: j.stage, error: j.error, charged: j.charged, cost: j.cost, result: j.status === "done" ? j.result : null, hasFile: !!j.file };
+}
+
+async function jobRoutes(req, res) {
+  if (req.method === "POST" && (req.url === "/analyze" || req.url === "/cut")) {
+    const body = await readBody(req);
+    if (body.async !== true) return null;
+    const type = req.url === "/analyze" ? "analyze" : "cut";
+    if (type === "analyze" && !GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." }), true;
+    if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." }), true;
+    return json(res, 200, { jobId: startJob(type, body.owner, body).id }), true;
+  }
+  const m = req.url.match(/^\/job\/([0-9a-f-]{36})(\/file|\/charged)?$/);
+  if (!m) return null;
+  const j = jobs.get(m[1]);
+  if (!j) return json(res, 404, { error: "That job was not found. It may have expired." }), true;
+  if (req.method === "GET" && !m[2]) return json(res, 200, jobView(j)), true;
+  if (req.method === "POST" && m[2] === "/charged") {
+    const body = await readBody(req);
+    j.charged = true; j.cost = Number(body.cost) || 0;
+    return json(res, 200, { ok: true }), true;
+  }
+  if (req.method === "GET" && m[2] === "/file") {
+    if (!j.file || !fs.existsSync(j.file)) return json(res, 404, { error: "The clip is not ready." }), true;
+    const stat = fs.statSync(j.file);
+    res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size });
+    fs.createReadStream(j.file).pipe(res);
+    return true;
+  }
+  return null;
 }
 
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("AUCTIFEX Clips server is running"); }
     if (!authorised(req)) return json(res, 401, { error: "Not allowed." });
+    if (await jobRoutes(req, res)) return;
+    if (res.writableEnded) return;
     if (req.method === "POST" && req.url === "/cut") return await cut(req, res);
     if (req.method === "POST" && req.url === "/analyze") return await analyze(req, res);
     json(res, 404, { error: "Not found." });
@@ -466,4 +572,4 @@ const server = http.createServer(async (req, res) => {
 });
 if (require.main === module) server.listen(PORT, () => console.log("Clips server on " + PORT));
 
-module.exports = { cleanMoments, cleanReel, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST };
+module.exports = { server, cleanMoments, cleanReel, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST };

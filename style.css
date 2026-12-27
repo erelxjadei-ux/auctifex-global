@@ -1490,3 +1490,7 @@ a { color: var(--accent); }
   .site-header .header-btn { padding: 6px 8px; font-size: 11px; }
   .menu-btn { padding: 4px 6px; }
 }
+
+/* Clips progress bar */
+.clip-bar { height: 10px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 4px 0 8px; }
+.clip-bar-fill { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent-lo), var(--accent-hi)); transition: width .9s ease; }

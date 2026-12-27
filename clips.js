@@ -6,17 +6,44 @@ window.Clips = (function () {
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
 
-  // Shows what stage we are at and how long it has been, so waiting feels less like nothing happening
-  function progress(msg, stages) {
-    var t0 = Date.now();
-    function tick() {
-      var sec = Math.round((Date.now() - t0) / 1000), text = stages[0][1];
-      stages.forEach(function (s) { if (sec >= s[0]) text = s[1]; });
-      showMessage(msg, text + " (" + sec + "s)", "success");
-    }
-    tick();
-    var id = setInterval(tick, 1000);
-    return function () { clearInterval(id); };
+  // Progress bar under a message element, driven by real percentages from the server
+  function makeBar(msg) {
+    var bar = document.createElement("div");
+    bar.className = "clip-bar";
+    bar.innerHTML = '<div class="clip-bar-fill"></div>';
+    msg.insertAdjacentElement("afterend", bar);
+    return {
+      set: function (pct, text) {
+        bar.firstChild.style.width = pct + "%";
+        showMessage(msg, text + " · " + pct + "%", "success");
+      },
+      remove: function () { bar.remove(); }
+    };
+  }
+
+  async function call(body) {
+    var res = await supabaseClient.functions.invoke("clever-action", { body: body });
+    if (res.error) throw new Error(await failText(res.error));
+    if (res.data && res.data.error && !res.data.status) throw new Error(res.data.error);
+    return res.data;
+  }
+
+  // Asks the server how far along the job is, every second or so, until it finishes
+  async function track(jobId, msg, firstText) {
+    var bar = makeBar(msg), fails = 0, t0 = Date.now();
+    bar.set(0, firstText);
+    try {
+      for (;;) {
+        await new Promise(function (ok) { setTimeout(ok, 1200); });
+        if (Date.now() - t0 > 15 * 60 * 1000) throw new Error("This is taking too long. Please try again, or use a shorter video.");
+        var d;
+        try { d = await call({ action: "status", jobId: jobId }); fails = 0; }
+        catch (e) { if (++fails >= 6) throw e; continue; }
+        if (d.status === "error") throw new Error(d.error || "Something went wrong.");
+        bar.set(Math.min(100, d.percent || 0), d.stage || "Working");
+        if (d.status === "done") return d;
+      }
+    } finally { bar.remove(); }
   }
 
   async function failText(error) {
@@ -42,24 +69,21 @@ window.Clips = (function () {
     state.reel = null; state.moments = [];
     $("clipsFind").disabled = true;
     $("clipsResults").innerHTML = "";
-    var stop = progress(msg, [[0, "Step 1 of 3: getting your video"], [15, "Step 2 of 3: listening to it"], [45, "Step 3 of 3: picking the best moments. Long videos can take a few minutes, so please keep this page open"]]);
     try {
-      var res = await supabaseClient.functions.invoke("clever-action", {
-        body: { url: url, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: state.mode }
-      });
-      if (res.error) throw new Error(await failText(res.error));
-      if (!res.data || !res.data.success) throw new Error((res.data && res.data.error) || "Could not look at this video.");
-      stop();
-      state.moments = res.data.moments || [];
-      state.reel = res.data.reel || null;
+      showMessage(msg, "Starting...", "success");
+      var started = await call({ url: url, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: state.mode });
+      var data = await track(started.jobId, msg, "Starting");
+      if (!data.success) throw new Error(data.error || "Could not look at this video.");
+      state.moments = data.moments || [];
+      state.reel = data.reel || null;
       var n = state.reel ? 1 : state.moments.length;
-      showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + res.data.minutes + "-minute video. " + res.data.cost + " credit" + (res.data.cost === 1 ? "" : "s") + " used.", "success");
+      showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       render();
       if (typeof loadProfile === "function") loadProfile();
     } catch (e) {
-      stop(); showMessage(msg, e.message);
+      showMessage(msg, e.message);
     } finally {
-      stop(); state.busy = false; $("clipsFind").disabled = false;
+      state.busy = false; $("clipsFind").disabled = false;
     }
   }
 
@@ -95,8 +119,9 @@ window.Clips = (function () {
   async function make(card) {
     var m = state.reel ? { parts: state.reel.parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
     btn.disabled = true;
-    var stopMake = progress(msg, [[0, "Cutting your clip"], [10, "Adding subtitles and finishing"], [40, "Still working, long clips take a little longer"]]);
     try {
+      var started = await call({ action: "cut_start", url: state.url, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
+      await track(started.jobId, msg, "Starting");
       // Fetch directly: the helper turns video replies into text, which breaks the file
       var sess = await supabaseClient.auth.getSession();
       var token = sess.data && sess.data.session && sess.data.session.access_token;
@@ -104,14 +129,13 @@ window.Clips = (function () {
       var r = await fetch(SUPABASE_URL + "/functions/v1/clever-action", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: SUPABASE_PUBLISHABLE_KEY },
-        body: JSON.stringify({ action: "cut", url: state.url, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked })
+        body: JSON.stringify({ action: "file", jobId: started.jobId })
       });
       if (!r.ok) {
         var d = await r.json().catch(function () { return null; });
-        throw new Error((d && d.error) || "Could not make the clip (" + r.status + ").");
+        throw new Error((d && d.error) || "Could not get the clip (" + r.status + ").");
       }
       var res = { data: await r.blob() };
-      stopMake();
       var href = URL.createObjectURL(res.data), name = "auctifex-clip-" + (+card.dataset.i + 1) + ".mp4";
       var info = state.reel || m;
       card.querySelector(".clip-out").innerHTML = '<video controls playsinline preload="auto" src="' + href + '#t=0.3"></video>' +
@@ -121,8 +145,8 @@ window.Clips = (function () {
       card._blob = res.data; card._name = name;
       showMessage(msg, "Your clip is ready.", "success");
     } catch (e) {
-      stopMake(); showMessage(msg, e.message);
-    } finally { stopMake(); btn.disabled = false; }
+      showMessage(msg, e.message);
+    } finally { btn.disabled = false; }
   }
 
   function info(card) { return state.reel || state.moments[+card.dataset.i] || {}; }
