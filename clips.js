@@ -218,15 +218,59 @@ window.Clips = (function () {
     var box = $("clipsSections");
     if (!box) return;
     var list = state.sections || [];
-    if (!list.length) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+    if (!(state.reel || (state.moments && state.moments.length))) { box.innerHTML = ""; box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
     var go = state.reel ? "Make my own reel from the ticked sections" : "Add the ticked sections as clips";
-    box.innerHTML = '<details class="clip-edit"><summary>Or choose the sections you want (' + list.length + ")</summary><div class=\"clip-edit-body\">" +
-      '<p class="welcome-description">Tick up to ' + (state.reel ? 6 : 3) + ' sections. ' + (state.reel ? "Your reel is built from the start of each ticked section, sharing your chosen total length between them." : "Each clip starts at the beginning of the section and runs up to your chosen length.") + " No extra credits are used.</p>" +
-      list.map(function (x, i) {
-        return '<label class="th-check clip-sec"><input type="checkbox" class="clip-sec-pick" data-s="' + i + '"><span><b>' + mmss(x.start) + "–" + mmss(x.end) + " · " + esc(x.title) + "</b><br>" + esc(x.summary) + ' <span class="clip-sec-len">(' + Math.round(x.end - x.start) + " sec)</span></span></label>";
-      }).join("") +
-      '<div class="th-actions"><button type="button" class="secondary-btn clip-sec-go">' + go + "</button></div></div></details>";
+    var body = "";
+    if (list.length) {
+      body += '<p class="welcome-description">Tick up to ' + (state.reel ? 6 : 3) + ' sections. ' + (state.reel ? "Your reel is built from the start of each ticked section, sharing your chosen total length between them." : "Each clip starts at the beginning of the section and runs up to your chosen length.") + " No extra credits are used.</p>" +
+        list.map(function (x, i) {
+          return '<label class="th-check clip-sec"><input type="checkbox" class="clip-sec-pick" data-s="' + i + '"><span><b>' + mmss(x.start) + "–" + mmss(x.end) + " · " + esc(x.title) + "</b><br>" + esc(x.summary) + ' <span class="clip-sec-len">(' + Math.round(x.end - x.start) + " sec)</span></span></label>";
+        }).join("") +
+        '<div class="th-actions"><button type="button" class="secondary-btn clip-sec-go">' + go + "</button></div>";
+    } else {
+      body += '<p class="welcome-description">No section list was made for this video, but you can still type your own times below.</p>';
+    }
+    body += '<p class="th-kicker">Or type your own section</p>' +
+      '<p class="welcome-description">Enter the start and end time, like 1:30 and 2:45 (or just seconds). A part can be 3 seconds to 3 minutes long. No extra credits are used.</p>' +
+      '<div class="clip-trim"><input type="text" id="clipsOwnFrom" inputmode="numeric" placeholder="From (1:30)" autocomplete="off"> <input type="text" id="clipsOwnTo" inputmode="numeric" placeholder="To (2:45)" autocomplete="off"></div>' +
+      '<input type="text" id="clipsOwnNote" maxlength="70" placeholder="Short note about it (optional)" autocomplete="off">' +
+      '<div class="th-actions"><button type="button" class="secondary-btn clip-own-go">' + (state.reel ? "Add this part to my reel" : "Add this as a clip") + "</button></div>";
+    box.innerHTML = '<details class="clip-edit" open><summary>Choose your own sections' + (list.length ? " (" + list.length + " suggested)" : "") + '</summary><div class="clip-edit-body">' + body + "</div></details>";
+  }
+
+  function parseTime(v) {
+    v = String(v || "").trim();
+    if (!v) return NaN;
+    var p = v.split(":").map(Number);
+    if (p.some(function (x) { return !isFinite(x) || x < 0; }) || p.length > 3) return NaN;
+    return p.reduce(function (t, x) { return t * 60 + x; }, 0);
+  }
+
+  function useOwn() {
+    var msg = $("clipsMessage"), s = parseTime($("clipsOwnFrom").value), e = parseTime($("clipsOwnTo").value);
+    if (isNaN(s) || isNaN(e)) return toast("Type the start and end like 1:30 and 2:45.");
+    if (e - s < 3) return toast("The end must be at least 3 seconds after the start.");
+    if (e - s > 180) return toast("A part can be 3 minutes at most.");
+    if (state.duration && s >= state.duration) return toast("That start is past the end of the video (" + mmss(state.duration) + ").");
+    if (state.duration && e > state.duration) e = state.duration;
+    var note = $("clipsOwnNote").value.trim().slice(0, 70);
+    var m = { start: s, end: e, os: s, oe: Math.round((s + 0.01) * 100) / 100, lines: [], title: note || "My section " + mmss(s) + "–" + mmss(e), summary: note ? "" : "Chosen by you.", tags: [], score: 0, aid: state.analysisId };
+    if (state.reel) {
+      if (state.reel.parts.length >= 6) return toast("A reel can have 6 parts at most.");
+      state.reel.parts.push(m);
+      state.reel.parts.sort(function (a, b) { return a.start - b.start; });
+      state.reel.seconds = Math.round(state.reel.parts.reduce(function (t, p) { return t + (p.end - p.start); }, 0));
+      render();
+      showMessage(msg, "Part added to your reel. Tap Make highlights reel when ready.", "success");
+    } else {
+      var from = state.moments.length;
+      state.moments.push(m);
+      $("clipsResults").insertAdjacentHTML("beforeend", cardHtml(m, from));
+      refreshEdits(); syncBrandRows(); updateMoreBox();
+      showMessage(msg, "Your section was added as a clip. Tap Make clip on it.", "success");
+    }
+    $("clipsOwnFrom").value = ""; $("clipsOwnTo").value = ""; $("clipsOwnNote").value = "";
   }
 
   function pickedSections() {
@@ -447,7 +491,7 @@ window.Clips = (function () {
       '<div id="clipsMoreBox" class="hidden"><button id="clipsMore" class="secondary-btn" type="button">Find 3 more clips</button><p id="clipsMoreNote" class="welcome-description"></p></div>';
     $("clipsFind").addEventListener("click", find);
     $("clipsMore").addEventListener("click", findMore);
-    $("clipsSections").addEventListener("click", function (e) { if (e.target.closest(".clip-sec-go")) useSections(); });
+    $("clipsSections").addEventListener("click", function (e) { if (e.target.closest(".clip-sec-go")) useSections(); else if (e.target.closest(".clip-own-go")) useOwn(); });
     $("clipsLogoFile").addEventListener("change", function () { brandUpload("logo"); });
     $("clipsMusicFile").addEventListener("change", function () { brandUpload("music"); });
     $("clipsLogoLinkSave").addEventListener("click", function () { brandLink("logo"); });

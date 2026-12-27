@@ -1512,3 +1512,5 @@ a { color: var(--accent); }
 .clip-sec span { color: var(--muted); }
 .clip-sec b { color: var(--text); }
 .clip-sec-len { white-space: nowrap; }
+#clipsSections .clip-trim { grid-template-columns: 1fr 1fr; margin-bottom: 6px; }
+#clipsSections input[type="text"] { width: 100%; box-sizing: border-box; }
