@@ -8,5 +8,5 @@ Limits: https links only, 1.5 GB source, clip max 3 minutes, 2 jobs at once.
 
 POST /analyze  `{ "url": "https://.../video.mp4", "count": 3, "maxSeconds": 60 }`
 -> `{ duration, minutes, moments: [{ start, end, title, summary, tags, score }] }`
-Extracts the audio, sends it to Gemini, which listens and picks the best moments. Source max 30 minutes.
+Extracts the audio, sends it to Gemini, which listens and picks the best moments. Source max 60 minutes.
 Extra variables: `GEMINI_API_KEY` (required for /analyze), `GEMINI_MODEL` (optional, default gemini-3.6-flash).

@@ -98,7 +98,7 @@ fs.mkdirSync(CACHE_DIR, { recursive: true });
 
 function friendlyYtError(text) {
   const t = String(text || "");
-  if (/does not pass filter|duration/i.test(t)) return "That video is longer than 30 minutes. Please use a shorter one.";
+  if (/does not pass filter|duration/i.test(t)) return "That video is longer than 60 minutes. Please use a shorter one.";
   if (/File is larger than|max-filesize/i.test(t)) return "That video file is too large.";
   if (/Sign in|login|log in|cookies|bot|429|403|blocked|confirm you/i.test(t)) return "That site blocked the download. This feature is experimental. Please try a Google Drive link or another source.";
   if (/private|unavailable|removed|not available|does not exist|404/i.test(t)) return "That video is private or no longer available.";
@@ -108,7 +108,7 @@ function friendlyYtError(text) {
 
 function runYtDlp(url, dir, onProgress, extra = []) {
   return new Promise((resolve, reject) => {
-    const args = [...extra, "--no-playlist", "--no-warnings", "--max-filesize", "1500M", "--match-filters", "duration <= 1800",
+    const args = [...extra, "--no-playlist", "--no-warnings", "--max-filesize", "1500M", "--match-filters", "duration <= 3600",
       "-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4",
       "--socket-timeout", "30", "--retries", "2", "--js-runtimes", "node", "--remote-components", "ejs:github",
       "--newline", "--progress-template", "download:%(progress._percent_str)s", "-o", path.join(dir, "dl.%(ext)s"), url];
@@ -209,7 +209,7 @@ const GEMINI_KEY = process.env.GEMINI_API_KEY || "";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 const GEMINI_BASE = process.env.GEMINI_BASE || "https://generativelanguage.googleapis.com";
 const GEMINI_FALLBACKS = (process.env.GEMINI_FALLBACKS || "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",").map(x => x.trim()).filter(Boolean);
-const MAX_SOURCE_SECONDS = 30 * 60;
+const MAX_SOURCE_SECONDS = 60 * 60;
 
 function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
 
@@ -335,7 +335,7 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
   // If one model is busy, wait briefly, retry, then fall back to the next model
   const models = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter(m => m !== GEMINI_MODEL)];
   let last = 0;
-  const deadline = Date.now() + 100000; // stay inside the time Supabase allows
+  const deadline = Date.now() + 240000; // stay inside the time Supabase allows
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (Date.now() > deadline) break;
@@ -343,7 +343,7 @@ async function askGemini(audioB64, duration, count, maxLen, reel) {
       try {
         r = await fetch(GEMINI_BASE + "/v1beta/models/" + model + ":generateContent", {
           method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY }, body: payload,
-          signal: AbortSignal.timeout(60000)
+          signal: AbortSignal.timeout(150000)
         });
       } catch { last = 0; continue; }
       if (r.ok) {
@@ -366,14 +366,14 @@ class HttpError extends Error { constructor(msg, status) { super(msg); this.stat
 async function runAnalyze(body, report) {
   const count = Math.max(1, Math.min(6, parseInt(body.count, 10) || 3));
   const maxLen = Math.max(20, Math.min(MAX_CLIP_SECONDS, parseInt(body.maxSeconds, 10) || 60));
-  const maxMinutes = Math.max(1, Math.min(30, parseInt(body.maxMinutes, 10) || 30));
+  const maxMinutes = Math.max(1, Math.min(60, parseInt(body.maxMinutes, 10) || 60));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "an-"));
   try {
     const audio = path.join(dir, "audio.mp3");
     report(1, "Getting your video");
     const src = await getSource(String(body.url || ""), f => report(1 + f * 34, "Getting your video"));
     const duration = await probeSeconds(src);
-    if (duration > MAX_SOURCE_SECONDS) throw new HttpError("Videos can be at most 30 minutes.", 400);
+    if (duration > MAX_SOURCE_SECONDS) throw new HttpError("Videos can be at most 60 minutes.", 400);
     if (Math.ceil(duration / 60) > maxMinutes) throw new HttpError("This video is " + Math.ceil(duration / 60) + " minutes long, which is more than your credits cover.", 400);
     report(35, "Preparing the audio");
     await ffmpeg(["-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", audio], duration, f => report(35 + f * 10, "Preparing the audio"));
@@ -381,7 +381,7 @@ async function runAnalyze(body, report) {
     const reel = body.mode === "reel";
     // The AI gives no progress of its own, so this part eases from 45% toward 92% as time passes
     const t0 = Date.now();
-    const timer = setInterval(() => report(45 + 47 * (1 - Math.exp(-(Date.now() - t0) / 40000)), "Listening and picking the best moments"), 1000);
+    const timer = setInterval(() => report(45 + 47 * (1 - Math.exp(-(Date.now() - t0) / 70000)), "Listening and picking the best moments"), 1000);
     let answer, sil;
     try { [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel), detectSilences(audio)]); }
     finally { clearInterval(timer); }

@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
       // Finished moments: charge once (the job id doubles as the credit request id)
       if (job.result) {
         if (!job.charged) {
-          const cost = Math.max(1, Math.min(30, Number(job.result.minutes) || 1));
+          const cost = Math.max(1, Math.min(60, Number(job.result.minutes) || 1));
           const { data: spend, error: spendError } = await admin.rpc("spend_credits", {
             p_request: jobId, p_user: userId, p_tool: "clips", p_cost: cost,
           });
@@ -126,7 +126,7 @@ Deno.serve(async (req) => {
         async: true, owner: userId, url: source,
         count: Math.max(1, Math.min(3, parseInt(body.count, 10) || 3)),
         maxSeconds: Math.max(20, Math.min(180, parseInt(body.maxSeconds, 10) || 60)),
-        maxMinutes: Math.min(30, available),
+        maxMinutes: Math.min(60, available),
         mode: body.mode === "reel" ? "reel" : "clips",
       }),
     });
