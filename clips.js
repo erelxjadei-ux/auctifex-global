@@ -74,7 +74,7 @@ window.Clips = (function () {
       showMessage(msg, "Starting...", "success");
       var started = await call({ url: url, owns: true, count: state.mode === "clips" ? +$("clipsCount").value : 3, maxSeconds: state.maxSeconds, mode: state.mode });
       var data = await track(started.jobId, msg, "Starting");
-      state.analysisId = started.jobId; state.cuts = 0;
+      state.analysisId = started.jobId; state.cuts = 0; state.duration = data.duration || 0;
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
       state.moments = data.moments || [];
       state.reel = data.reel || null;
@@ -100,9 +100,11 @@ window.Clips = (function () {
         '<p class="welcome-description">Parts: ' + r.parts.map(function (p) { return mmss(p.start) + "–" + mmss(p.end); }).join(" · ") + "</p>" +
         '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
         '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
+        '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
         '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make highlights reel</button>' +
         '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(t) + '">Copy title, summary and tags</button></div>' +
         '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
+      refreshEdits();
       return;
     }
     $("clipsResults").innerHTML = state.moments.map(function (m, i) {
@@ -113,10 +115,53 @@ window.Clips = (function () {
         '<p class="clip-tags">' + m.tags.map(function (t) { return "#" + esc(t); }).join(" ") + "</p>" +
         '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
         '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
+        '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
         '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make clip</button>' +
         '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(text) + '">Copy title, summary and tags</button></div>' +
         '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
     }).join("");
+    refreshEdits();
+  }
+
+  // ---- Trim and subtitle editing (W.F 88): all done on the phone, the server just cuts what it is told ----
+  function partsOf(card) { return state.reel ? state.reel.parts : [state.moments[+card.dataset.i]]; }
+  function trimRow(which, label, t) {
+    return '<div class="clip-trim-row"><span>' + label + " " + mmss(t) + '</span>' +
+      '<button type="button" class="secondary-btn clip-nudge" data-which="' + which + '" data-d="-1">-1s</button>' +
+      '<button type="button" class="secondary-btn clip-nudge" data-which="' + which + '" data-d="1">+1s</button></div>';
+  }
+  function editBody(card) {
+    var h = "";
+    partsOf(card).forEach(function (p, pi) {
+      h += '<div class="clip-trim" data-p="' + pi + '"><strong>' + (state.reel ? "Part " + (pi + 1) : "Length") + "</strong>" + trimRow("start", "Starts", p.start) + trimRow("end", "Ends", p.end) + "</div>";
+      (p.lines || []).forEach(function (l, li) {
+        if (l.end <= p.start || l.start >= p.end) return;
+        h += '<div class="clip-line-row"><input type="text" class="clip-line" maxlength="90" data-p="' + pi + '" data-l="' + li + '" value="' + esc(l.text) + '">' +
+          '<button type="button" class="secondary-btn clip-line-del" data-p="' + pi + '" data-l="' + li + '" aria-label="Remove this subtitle line">x</button></div>';
+      });
+    });
+    h += '<p class="welcome-description">Fix any wrong word in the subtitles. If you make a clip longer than it was, the new seconds will have no subtitles.</p>';
+    card.querySelector(".clip-edit-body").innerHTML = h;
+  }
+  function refreshEdits() {
+    $("clipsResults").querySelectorAll(".clip-card").forEach(editBody);
+  }
+  function updateKicker(card) {
+    var ps = partsOf(card), total = ps.reduce(function (t, p) { return t + (p.end - p.start); }, 0), k = card.querySelector(".th-kicker");
+    if (state.reel) { state.reel.seconds = Math.round(total); k.textContent = "Highlights reel · " + ps.length + " parts · " + Math.round(total) + " sec"; }
+    else { var m = ps[0]; k.textContent = "Clip " + (+card.dataset.i + 1) + " · " + mmss(m.start) + " to " + mmss(m.end) + " (" + Math.round(m.end - m.start) + " sec)"; }
+  }
+  function nudge(card, pi, which, d) {
+    var ps = partsOf(card), p = ps[pi], s = p.start, e = p.end;
+    if (which === "start") s = Math.max(0, s + d); else e = e + d;
+    if (state.duration) e = Math.min(e, state.duration);
+    if (ps[pi - 1] && s < ps[pi - 1].end) s = ps[pi - 1].end;
+    if (ps[pi + 1] && e > ps[pi + 1].start) e = ps[pi + 1].start;
+    if (e - s < 3) return toast("A part must be at least 3 seconds long.");
+    var total = ps.reduce(function (t, q, i) { return t + (i === pi ? e - s : q.end - q.start); }, 0);
+    if (total > 180) return toast("The total length can be at most 3 minutes.");
+    p.start = Math.round(s * 10) / 10; p.end = Math.round(e * 10) / 10;
+    editBody(card); updateKicker(card);
   }
 
   async function make(card) {
@@ -211,9 +256,17 @@ window.Clips = (function () {
         $("clipsModeHelp").textContent = reel ? "One short video made from the best parts of your video, joined together." : "Separate clips, each one unbroken piece of the video. You choose how many (up to 3, one credit charge covers all).";
       });
     });
+    $("clipsResults").addEventListener("input", function (e) {
+      var inp = e.target.closest(".clip-line"), card = e.target.closest(".clip-card");
+      if (inp && card) partsOf(card)[+inp.dataset.p].lines[+inp.dataset.l].text = inp.value;
+    });
     $("clipsResults").addEventListener("click", function (e) {
       var card = e.target.closest(".clip-card");
       if (!card) return;
+      var nu = e.target.closest(".clip-nudge");
+      if (nu) nudge(card, +nu.parentNode.parentNode.dataset.p, nu.dataset.which, +nu.dataset.d);
+      var del = e.target.closest(".clip-line-del");
+      if (del) { partsOf(card)[+del.dataset.p].lines.splice(+del.dataset.l, 1); editBody(card); }
       if (e.target.closest(".clip-make")) make(card);
       if (e.target.closest(".clip-share")) share(card);
       if (e.target.closest(".clip-schedule")) schedule(card);

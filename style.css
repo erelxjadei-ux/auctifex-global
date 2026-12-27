@@ -1494,3 +1494,14 @@ a { color: var(--accent); }
 /* Clips progress bar */
 .clip-bar { height: 10px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 4px 0 8px; }
 .clip-bar-fill { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent-lo), var(--accent-hi)); transition: width .9s ease; }
+
+/* W.F 88: trim and subtitle editing on clip cards (theme variables only) */
+.clip-edit { border: 1px solid var(--line); border-radius: var(--r-sm, 14px); padding: 10px 12px; }
+.clip-edit summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.clip-edit-body { display: grid; gap: 8px; margin-top: 10px; }
+.clip-trim { display: grid; gap: 6px; }
+.clip-trim-row { display: flex; align-items: center; gap: 8px; }
+.clip-trim-row span { flex: 1; }
+.clip-trim-row .secondary-btn, .clip-line-del { padding: 6px 12px; min-width: 0; }
+.clip-line-row { display: flex; gap: 8px; align-items: center; }
+.clip-line-row .clip-line { flex: 1; min-width: 0; }
