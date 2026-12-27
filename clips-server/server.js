@@ -314,7 +314,7 @@ function cleanReel(raw, duration, maxLen, sil = []) {
   };
 }
 
-async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride) {
+async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride, avoidNote = "") {
   const prompt = promptOverride ? promptOverride : reel ?
     "You are an editor making ONE short highlights video from this recording (" + mmss(duration) + " long). " +
     "Listen and pick 3 to 6 of the most interesting short moments from different places in the recording, in the order they happen. " +
@@ -327,7 +327,7 @@ async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride
     "Each clip must start at the beginning of a thought and end at the end of one, be between 20 and " + maxLen + " seconds, and must not overlap another. " +
     "Give start and end in seconds from the beginning of the recording. " +
     "Reply with only a JSON array. Each item: {\"start\":number,\"end\":number,\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"score\":1-10 how likely it is to do well,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}. The lines must cover everything spoken in that clip, in order, with times in seconds from the beginning of the recording. " +
-    "Write the title, summary and tags in the language spoken in the recording.";
+    "Write the title, summary and tags in the language spoken in the recording." + avoidNote;
   const payload = JSON.stringify({
     contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mp3", data: audioB64 } }, { text: prompt }] }],
     generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 8192 }
@@ -404,13 +404,16 @@ async function runAnalyze(body, report) {
     const t0 = Date.now();
     const timer = setInterval(() => report(45 + 47 * (1 - Math.exp(-(Date.now() - t0) / 70000)), "Listening and picking the best moments"), 1000);
     let answer, sil;
-    try { [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel), detectSilences(audio)]); }
+    const avoid = (Array.isArray(body.avoid) ? body.avoid : []).slice(0, 30).map(r => [Number(r && r[0]), Number(r && r[1])]).filter(r => r[0] >= 0 && r[1] > r[0]);
+    const avoidNote = avoid.length ? " Do NOT choose anything that overlaps these parts, which were already used (in seconds): " + avoid.map(r => Math.round(r[0]) + " to " + Math.round(r[1])).join(", ") + "." : "";
+    try { [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel, undefined, avoidNote), detectSilences(audio)]); }
     finally { clearInterval(timer); }
     report(94, "Finishing");
     const base = { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60) };
     if (reel) return { ...base, reel: cleanReel(answer, duration, maxLen, sil) };
-    const moments = cleanMoments(answer, duration, count, maxLen, sil);
-    if (!moments.length) throw new HttpError("No clear moments were found in this video.", 422);
+    const moments = cleanMoments(answer, duration, count, maxLen, sil)
+      .filter(m => !avoid.some(r => Math.min(m.end, r[1]) - Math.max(m.start, r[0]) > 3)); // never repeat a clip the user already has
+    if (!moments.length) throw new HttpError(avoid.length ? "No new moments were found. This video may be fully covered already." : "No clear moments were found in this video.", 422);
     return { ...base, moments };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -485,6 +488,59 @@ async function cutParts(src, out, parts, vertical, captions, onFrac) {
   await ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", path.join(dir, "list.txt"), "-c", "copy", "-movflags", "+faststart", out]);
 }
 
+// Logo and music (W.F 90): one extra pass over the finished clip. Files come from the user's private storage.
+const BRAND_HOST = /\.r2\.cloudflarestorage\.com$/i;
+const LOGO_PCT = { small: 0.12, medium: 0.18, large: 0.26 };
+const MUSIC_VOL = { low: 0.12, medium: 0.25, high: 0.5 };
+const LOGO_POS = { tl: "24:24", tr: "main_w-overlay_w-24:24", bl: "24:main_h-overlay_h-24", br: "main_w-overlay_w-24:main_h-overlay_h-24" };
+
+async function fetchBrand(rawUrl, dest, maxBytes) {
+  const u = new URL(rawUrl);
+  if (u.protocol !== "https:" || !BRAND_HOST.test(u.hostname)) throw new HttpError("That logo or music file is not allowed.", 400);
+  await download(rawUrl, dest, 0);
+  if (fs.statSync(dest).size > maxBytes) throw new HttpError("The logo or music file is too large.", 400);
+}
+
+function hasAudio(file) {
+  return new Promise(resolve => {
+    const p = spawn("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", file], { stdio: ["ignore", "pipe", "ignore"] });
+    let out = ""; p.stdout.on("data", d => { out += d; });
+    p.on("close", () => resolve(out.trim().length > 0)); p.on("error", () => resolve(true));
+  });
+}
+
+impl.fetchBrand = fetchBrand;
+async function brandPass(file, body, vertical, seconds, dir, onFrac) {
+  const wantLogo = typeof body.logoUrl === "string" && body.logoUrl, wantMusic = typeof body.musicUrl === "string" && body.musicUrl;
+  if (!wantLogo && !wantMusic) return;
+  const logo = path.join(dir, "logo.bin"), music = path.join(dir, "music.bin"), out2 = path.join(dir, "branded.mp4");
+  if (wantLogo) await impl.fetchBrand(body.logoUrl, logo, 3 * 1024 * 1024);
+  if (wantMusic) await impl.fetchBrand(body.musicUrl, music, 25 * 1024 * 1024);
+  const W = vertical ? 720 : 1280;
+  const args = ["-y", "-i", file];
+  let li = -1, mi = -1, n = 1;
+  if (wantLogo) { args.push("-i", logo); li = n++; }
+  if (wantMusic) { args.push("-stream_loop", "-1", "-i", music); mi = n++; }
+  const parts = [];
+  let vmap = "0:v", amap = "0:a?";
+  if (wantLogo) {
+    const w = Math.round(W * (LOGO_PCT[body.logoSize] || LOGO_PCT.medium));
+    parts.push("[" + li + ":v]scale=" + w + ":-1[lg]", "[0:v][lg]overlay=" + (LOGO_POS[body.logoPos] || LOGO_POS.br) + "[v]");
+    vmap = "[v]";
+  }
+  if (wantMusic) {
+    const vol = MUSIC_VOL[body.musicVol] || MUSIC_VOL.low;
+    if (await hasAudio(file)) parts.push("[0:a]volume=1[a0]", "[" + mi + ":a]volume=" + vol + "[a1]", "[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]");
+    else parts.push("[" + mi + ":a]volume=" + Math.min(1, vol * 3) + "[a]");
+    amap = "[a]";
+  }
+  args.push("-filter_complex", parts.join(";"), "-map", vmap, "-map", amap);
+  args.push(...(wantLogo ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"] : ["-c:v", "copy"]));
+  args.push("-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", "-movflags", "+faststart", out2);
+  await ffmpeg(args, seconds, onFrac);
+  fs.renameSync(out2, file);
+}
+
 function readParts(body) {
   let parts = Array.isArray(body.parts) && body.parts.length
     ? body.parts.slice(0, 8).map(p => ({ start: Number(p.start), end: Number(p.end), lines: p.lines }))
@@ -516,7 +572,13 @@ async function runCut(body, report) {
       }
     }
     report(31, "Cutting your clip");
-    await cutParts(src, out, parts, body.vertical === true, body.captions === true, f => report(31 + f * 67, body.captions === true ? "Cutting and adding subtitles" : "Cutting your clip"));
+    const branded = Boolean(body.logoUrl || body.musicUrl);
+    await cutParts(src, out, parts, body.vertical === true, body.captions === true, f => report(31 + f * (branded ? 50 : 67), body.captions === true ? "Cutting and adding subtitles" : "Cutting your clip"));
+    if (branded) {
+      report(82, "Adding your logo and music");
+      const seconds = parts.reduce((t, p) => t + (p.end - p.start), 0);
+      await brandPass(out, body, body.vertical === true, seconds, dir, f => report(82 + f * 16, "Adding your logo and music"));
+    }
     return { dir, out };
   } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
 }
@@ -541,7 +603,7 @@ const ANALYSIS_KEEP_MS = 60 * 60 * 1000; // a paid search stays usable for an ho
 const MAX_CUTS = 6; // cuts allowed per paid search
 
 function startJob(type, owner, body) {
-  const job = { id: crypto.randomUUID(), type, owner: String(owner || ""), status: "running", percent: 0, stage: "Starting", result: null, error: "", charged: false, cost: 0, file: null, dir: null, cuts: 0, url: type === "analyze" ? String(body.url || "") : "", parent: null, createdAt: Date.now() };
+  const job = { id: crypto.randomUUID(), type, owner: String(owner || ""), status: "running", percent: 0, stage: "Starting", result: null, error: "", charged: false, cost: 0, file: null, dir: null, cuts: 0, more: type === "analyze" && body.more === true, url: type === "analyze" ? String(body.url || "") : "", parent: null, createdAt: Date.now() };
   jobs.set(job.id, job);
   const report = (p, stage) => { job.percent = Math.max(job.percent, Math.min(99, Math.round(p))); if (stage) job.stage = stage; };
   running++;
@@ -568,7 +630,7 @@ function cleanJobs() {
 if (require.main === module) setInterval(cleanJobs, 60000).unref();
 
 function jobView(j) {
-  return { id: j.id, owner: j.owner, status: j.status, percent: j.percent, stage: j.stage, error: j.error, charged: j.charged, cost: j.cost, result: j.status === "done" ? j.result : null, hasFile: !!j.file };
+  return { id: j.id, owner: j.owner, status: j.status, percent: j.percent, stage: j.stage, error: j.error, charged: j.charged, cost: j.cost, more: j.more, result: j.status === "done" ? j.result : null, hasFile: !!j.file };
 }
 
 async function jobRoutes(req, res) {
@@ -579,6 +641,14 @@ async function jobRoutes(req, res) {
     if (type === "analyze" && !GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." }), true;
     if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." }), true;
     let parent = null;
+    if (type === "analyze" && body.more === true) {
+      // "Find more clips" is only for a video the same person already paid to search
+      const base = jobs.get(String(body.moreOf || ""));
+      const same = (a, b) => { try { const x = new URL(a), y = new URL(b); return BRAND_HOST.test(x.hostname) && x.hostname === y.hostname ? x.origin + x.pathname === y.origin + y.pathname : x.href === y.href; } catch { return false; } };
+      if (!base || base.type !== "analyze" || base.owner !== String(body.owner || "") || !base.charged || !same(base.url, String(body.url || ""))) {
+        return json(res, 403, { error: "Search the video first. Then you can find more clips from it." }), true;
+      }
+    }
     if (type === "cut") {
       // A cut must belong to a paid search by the same person, and each search allows a few cuts
       parent = jobs.get(String(body.analysisId || ""));
@@ -627,4 +697,4 @@ const server = http.createServer(async (req, res) => {
 });
 if (require.main === module) server.listen(PORT, () => console.log("Clips server on " + PORT));
 
-module.exports = { server, cleanMoments, cleanReel, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST };
+module.exports = { server, cleanMoments, cleanReel, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST, brandPass, hasAudio };

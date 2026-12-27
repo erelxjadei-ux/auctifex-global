@@ -2,7 +2,7 @@
 // Uses app.js helpers: $, supabaseClient, showMessage, copyText, toast, go.
 window.Clips = (function () {
   var MAX_CUTS = 6, MAX_UPLOAD = 500 * 1024 * 1024;
-  var state = { upload: "", analysisId: "", cuts: 0, url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
+  var state = { brand: {}, cutsBy: {}, batches: 1, minutes: 0, moreOf: "", upload: "", analysisId: "", cuts: 0, url: "", moments: [], reel: null, mode: "reel", maxSeconds: 60, busy: false };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
@@ -63,16 +63,64 @@ window.Clips = (function () {
     var bar = makeBar(msg);
     try {
       bar.set(0, "Uploading your video");
-      await new Promise(function (ok, bad) {
-        var x = new XMLHttpRequest();
-        x.open("PUT", d.putUrl);
-        x.upload.onprogress = function (e) { if (e.lengthComputable) bar.set(Math.min(99, Math.round(e.loaded / e.total * 100)), "Uploading your video"); };
-        x.onload = function () { x.status >= 200 && x.status < 300 ? ok() : bad(new Error("The upload failed (" + x.status + "). Please try again.")); };
-        x.onerror = function () { bad(new Error("The upload was interrupted. Check your connection and try again.")); };
-        x.send(file);
-      });
+      await putFile(d.putUrl, file, function (pct) { bar.set(Math.min(99, pct), "Uploading your video"); });
     } finally { bar.remove(); }
     return d.key;
+  }
+
+  function putFile(putUrl, file, onPct) {
+    return new Promise(function (ok, bad) {
+      var x = new XMLHttpRequest();
+      x.open("PUT", putUrl);
+      x.upload.onprogress = function (e) { if (e.lengthComputable && onPct) onPct(Math.round(e.loaded / e.total * 100)); };
+      x.onload = function () { x.status >= 200 && x.status < 300 ? ok() : bad(new Error("The upload failed (" + x.status + "). Please try again.")); };
+      x.onerror = function () { bad(new Error("The upload was interrupted. Check your connection and try again.")); };
+      x.send(file);
+    });
+  }
+
+  // ---- Logo and music (W.F 90): saved once per person, used when making clips ----
+  function brandFromUser() {
+    var u = (typeof currentUser !== "undefined" && currentUser) || {}, b = (u.user_metadata && u.user_metadata.clips_brand) || {};
+    state.brand = { logo: !!b.logo, music: !!b.music, logoName: b.logoName || "", musicName: b.musicName || "", pos: b.pos || "br", size: b.size || "medium", vol: b.vol || "low" };
+  }
+  function syncBrandRows() {
+    var root = $("clipsResults");
+    root.querySelectorAll(".clip-brand-logo").forEach(function (el) { el.classList.toggle("hidden", !state.brand.logo); });
+    root.querySelectorAll(".clip-brand-music").forEach(function (el) { el.classList.toggle("hidden", !state.brand.music); });
+  }
+  function paintBrand() {
+    var b = state.brand;
+    if (!$("clipsLogoStatus")) return;
+    $("clipsLogoStatus").textContent = b.logo ? "Saved logo: " + (b.logoName || "your logo") : "No logo saved yet.";
+    $("clipsMusicStatus").textContent = b.music ? "Saved music: " + (b.musicName || "your track") : "No music saved yet.";
+    $("clipsLogoRemove").classList.toggle("hidden", !b.logo);
+    $("clipsMusicRemove").classList.toggle("hidden", !b.music);
+    $("clipsLogoPos").value = b.pos; $("clipsLogoSize").value = b.size; $("clipsMusicVol").value = b.vol;
+    syncBrandRows();
+  }
+  async function saveBrand() {
+    try {
+      await supabaseClient.auth.updateUser({ data: { clips_brand: state.brand } });
+      if (currentUser) currentUser.user_metadata = Object.assign({}, currentUser.user_metadata, { clips_brand: state.brand });
+    } catch (e) { /* the choice still works on this screen */ }
+  }
+  async function brandUpload(kind) {
+    var input = $(kind === "logo" ? "clipsLogoFile" : "clipsMusicFile"), file = input.files[0], status = $(kind === "logo" ? "clipsLogoStatus" : "clipsMusicStatus");
+    if (!file) return;
+    if (!currentUser) { requireLogin("Log in to save your logo and music.", "home"); return; }
+    try {
+      status.textContent = "Uploading 0%";
+      var d = await call({ action: "brand_upload", kind: kind, name: file.name, size: file.size });
+      await putFile(d.putUrl, file, function (pct) { status.textContent = "Uploading " + Math.min(99, pct) + "%"; });
+      state.brand[kind] = true; state.brand[kind + "Name"] = file.name;
+      await saveBrand();
+    } catch (e) { status.textContent = e.message; input.value = ""; return; }
+    input.value = ""; paintBrand();
+  }
+  async function brandRemove(kind) {
+    try { await call({ action: "brand_remove", kind: kind }); } catch (e) { /* if it fails the file is simply not used */ }
+    state.brand[kind] = false; state.brand[kind + "Name"] = ""; await saveBrand(); paintBrand();
   }
 
   async function find() {
@@ -88,7 +136,9 @@ window.Clips = (function () {
     state.busy = true; state.url = url; state.upload = "";
     state.maxSeconds = +$("clipsLength").value;
     state.mode = document.querySelector('input[name="clipsMode"]:checked').value;
-    state.reel = null; state.moments = [];
+    state.reel = null; state.moments = []; state.cutsBy = {}; state.batches = 1;
+    brandFromUser(); paintBrand();
+    $("clipsMoreBox").classList.add("hidden");
     $("clipsFind").disabled = true;
     $("clipsResults").innerHTML = "";
     try {
@@ -96,11 +146,11 @@ window.Clips = (function () {
       if (fromFile) state.upload = await uploadFile(file, msg);
       var started = await call({ url: url, upload: state.upload || undefined, owns: true, count: state.mode === "clips" ? +$("clipsCount").value : 3, maxSeconds: state.maxSeconds, mode: state.mode });
       var data = await track(started.jobId, msg, "Starting");
-      state.analysisId = started.jobId; state.cuts = 0; state.duration = data.duration || 0;
+      state.analysisId = started.jobId; state.moreOf = started.jobId; state.minutes = data.minutes || 1; state.duration = data.duration || 0;
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
       state.moments = data.moments || [];
       state.reel = data.reel || null;
-      (state.reel ? state.reel.parts : state.moments).forEach(function (p) { p.os = p.start; p.oe = p.end; }); // remember what the AI wrote subtitles for
+      (state.reel ? state.reel.parts : state.moments).forEach(function (p) { p.os = p.start; p.oe = p.end; p.aid = started.jobId; }); // remember what the AI wrote subtitles for
       var n = state.reel ? 1 : state.moments.length;
       showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       render();
@@ -113,6 +163,43 @@ window.Clips = (function () {
     }
   }
 
+  function updateMoreBox() {
+    var show = !state.reel && state.moments.length > 0 && state.batches < 4;
+    $("clipsMoreBox").classList.toggle("hidden", !show);
+    if (!show) return;
+    var cost = Math.max(1, Math.ceil((state.minutes || 1) / 10));
+    $("clipsMore").textContent = "Find 3 more clips · " + cost + " credit" + (cost === 1 ? "" : "s");
+    $("clipsMoreNote").textContent = "Looks for new moments that don't repeat the clips above.";
+  }
+
+  async function findMore() {
+    if (state.busy || state.reel) return;
+    var msg = $("clipsMessage");
+    state.busy = true; $("clipsMore").disabled = true; $("clipsFind").disabled = true;
+    try {
+      showMessage(msg, "Starting...", "success");
+      var started = await call({ url: state.url, upload: state.upload || undefined, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: "clips", more: true, moreOf: state.moreOf,
+        avoid: state.moments.map(function (m) { return [m.os, m.oe]; }) });
+      var data = await track(started.jobId, msg, "Starting");
+      if (!data.success) throw new Error(data.error || "Could not find more clips.");
+      var fresh = data.moments || [], from = state.moments.length;
+      fresh.forEach(function (p) { p.os = p.start; p.oe = p.end; p.aid = started.jobId; });
+      state.moments = state.moments.concat(fresh); state.moreOf = started.jobId; state.batches++;
+      showMessage(msg, "Found " + fresh.length + " more clip" + (fresh.length === 1 ? "" : "s") + ". " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
+      $("clipsResults").insertAdjacentHTML("beforeend", fresh.map(function (m, k) { return cardHtml(m, from + k); }).join(""));
+      refreshEdits(); syncBrandRows(); updateMoreBox();
+      if (window.logWork) window.logWork();
+      if (typeof loadProfile === "function") loadProfile();
+    } catch (e) {
+      showMessage(msg, e.message);
+    } finally {
+      state.busy = false; $("clipsMore").disabled = false; $("clipsFind").disabled = false;
+    }
+  }
+
+  var BRAND_ROWS = '<label class="th-check clip-brand-logo hidden"><input type="checkbox" class="clip-logo" checked> Add my logo</label>' +
+    '<label class="th-check clip-brand-music hidden"><input type="checkbox" class="clip-music" checked> Add my music</label>';
+
   function render() {
     if (state.reel) {
       var r = state.reel, t = r.title + "\n\n" + r.summary + "\n\n" + r.tags.map(function (x) { return "#" + x; }).join(" ");
@@ -123,14 +210,19 @@ window.Clips = (function () {
         '<p class="welcome-description">Parts: ' + r.parts.map(function (p) { return mmss(p.start) + "–" + mmss(p.end); }).join(" · ") + "</p>" +
         '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
         '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
+        BRAND_ROWS +
         '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
         '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make highlights reel</button>' +
         '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(t) + '">Copy title, summary and tags</button></div>' +
         '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
-      refreshEdits();
+      refreshEdits(); syncBrandRows(); updateMoreBox();
       return;
     }
-    $("clipsResults").innerHTML = state.moments.map(function (m, i) {
+    $("clipsResults").innerHTML = state.moments.map(cardHtml).join("");
+    refreshEdits(); syncBrandRows(); updateMoreBox();
+  }
+
+  function cardHtml(m, i) {
       var text = m.title + "\n\n" + m.summary + "\n\n" + m.tags.map(function (t) { return "#" + t; }).join(" ");
       return '<div class="clip-card" data-i="' + i + '">' +
         '<p class="th-kicker">Clip ' + (i + 1) + " · " + mmss(m.start) + " to " + mmss(m.end) + " (" + (m.end - m.start) + " sec)</p>" +
@@ -138,12 +230,11 @@ window.Clips = (function () {
         '<p class="clip-tags">' + m.tags.map(function (t) { return "#" + esc(t); }).join(" ") + "</p>" +
         '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
         '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
+        BRAND_ROWS +
         '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
         '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make clip</button>' +
         '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(text) + '">Copy title, summary and tags</button></div>' +
         '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
-    }).join("");
-    refreshEdits();
   }
 
   // ---- Trim and subtitle editing (W.F 88): all done on the phone, the server just cuts what it is told ----
@@ -189,9 +280,12 @@ window.Clips = (function () {
 
   async function make(card) {
     var m = state.reel ? { parts: state.reel.parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
+    var aid = state.reel ? state.analysisId : (m.aid || state.analysisId);
     btn.disabled = true;
     try {
-      var started = await call({ action: "cut_start", analysisId: state.analysisId, url: state.url, upload: state.upload || undefined, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, orig: (m.parts || [m]).map(function (p) { return { start: p.os, end: p.oe }; }), vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked });
+      var started = await call({ action: "cut_start", analysisId: aid, url: state.url, upload: state.upload || undefined, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, orig: (m.parts || [m]).map(function (p) { return { start: p.os, end: p.oe }; }), vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked,
+        logo: state.brand.logo && card.querySelector(".clip-logo").checked, music: state.brand.music && card.querySelector(".clip-music").checked,
+        logoPos: state.brand.pos, logoSize: state.brand.size, musicVol: state.brand.vol });
       await track(started.jobId, msg, "Starting");
       // Fetch directly: the helper turns video replies into text, which breaks the file
       var sess = await supabaseClient.auth.getSession();
@@ -214,8 +308,8 @@ window.Clips = (function () {
         '<button type="button" class="secondary-btn clip-share">Share to an app</button>' +
         '<button type="button" class="secondary-btn clip-schedule">Schedule a post</button></div>';
       card._blob = res.data; card._name = name;
-      state.cuts++;
-      showMessage(msg, "Your clip is ready. " + state.cuts + " of " + MAX_CUTS + " cuts used for this search.", "success");
+      state.cutsBy[aid] = (state.cutsBy[aid] || 0) + 1;
+      showMessage(msg, "Your clip is ready. " + state.cutsBy[aid] + " of " + MAX_CUTS + " cuts used for this search.", "success");
       if (window.logWork) window.logWork();
     } catch (e) {
       showMessage(msg, e.message);
@@ -250,7 +344,8 @@ window.Clips = (function () {
 
   function mount() {
     var box = $("clipsStudio");
-    if (!box || box.dataset.ready) return;
+    if (box && box.dataset.ready) { brandFromUser(); paintBrand(); return; }
+    if (!box) return;
     box.dataset.ready = "1";
     box.innerHTML =
       '<label>Where is your video?</label>' +
@@ -268,9 +363,29 @@ window.Clips = (function () {
       '<select id="clipsLength"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option></select>' +
       '<label class="th-check"><input id="clipsOwns" type="checkbox"> I own this video or have permission to use it</label>' +
       '<div id="clipsCountBox" class="hidden"><label for="clipsCount">How many clips?</label><select id="clipsCount"><option value="1">1 clip</option><option value="2">2 clips</option><option value="3" selected>3 clips</option></select></div>' +
+      '<details class="clip-edit" id="clipsBrand"><summary>Your logo and music (optional)</summary><div class="clip-edit-body">' +
+      '<label for="clipsLogoFile">Logo (png, jpg or webp, up to 3 MB)</label><input id="clipsLogoFile" type="file" accept="image/png,image/jpeg,image/webp">' +
+      '<p id="clipsLogoStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsLogoRemove" class="secondary-btn hidden">Remove logo</button></div>' +
+      '<label for="clipsLogoPos">Logo corner</label><select id="clipsLogoPos"><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select>' +
+      '<label for="clipsLogoSize">Logo size</label><select id="clipsLogoSize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select>' +
+      '<label for="clipsMusicFile">Music (mp3, m4a, wav, aac or ogg, up to 25 MB)</label><input id="clipsMusicFile" type="file" accept="audio/*">' +
+      '<p id="clipsMusicStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsMusicRemove" class="secondary-btn hidden">Remove music</button></div>' +
+      '<label for="clipsMusicVol">Music volume</label><select id="clipsMusicVol"><option value="low">Quiet, under the voice</option><option value="medium">Medium</option><option value="high">Loud</option></select>' +
+      '<p class="welcome-description">Only use music you own or have permission to use. Songs you do not own can get your post muted or removed by TikTok, Instagram and YouTube.</p>' +
+      '</div></details>' +
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
-      '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsResults"></div>';
+      '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsResults"></div>' +
+      '<div id="clipsMoreBox" class="hidden"><button id="clipsMore" class="secondary-btn" type="button">Find 3 more clips</button><p id="clipsMoreNote" class="welcome-description"></p></div>';
     $("clipsFind").addEventListener("click", find);
+    $("clipsMore").addEventListener("click", findMore);
+    $("clipsLogoFile").addEventListener("change", function () { brandUpload("logo"); });
+    $("clipsMusicFile").addEventListener("change", function () { brandUpload("music"); });
+    $("clipsLogoRemove").addEventListener("click", function () { brandRemove("logo"); });
+    $("clipsMusicRemove").addEventListener("click", function () { brandRemove("music"); });
+    [["clipsLogoPos", "pos"], ["clipsLogoSize", "size"], ["clipsMusicVol", "vol"]].forEach(function (p) {
+      $(p[0]).addEventListener("change", function () { state.brand[p[1]] = $(p[0]).value; saveBrand(); });
+    });
+    brandFromUser(); paintBrand();
     box.querySelectorAll('input[name="clipsSrc"]').forEach(function (r) {
       r.addEventListener("change", function () {
         var file = r.value === "file";

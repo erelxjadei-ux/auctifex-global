@@ -30,7 +30,7 @@ const R2_KEY = Deno.env.get("R2_ACCESS_KEY_ID") || "";
 const R2_SECRET = Deno.env.get("R2_SECRET_ACCESS_KEY") || "";
 const r2Ready = Boolean(R2_ACCOUNT && R2_BUCKET && R2_KEY && R2_SECRET);
 const UPLOAD_KEY = /^u\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|mov|webm|mkv|m4v)$/;
-async function r2Url(method: "GET" | "PUT", key: string, seconds: number): Promise<string> {
+async function r2Url(method: "GET" | "PUT" | "DELETE", key: string, seconds: number): Promise<string> {
   const client = new AwsClient({ accessKeyId: R2_KEY, secretAccessKey: R2_SECRET, service: "s3", region: "auto" });
   const target = `https://${R2_ACCOUNT}.r2.cloudflarestorage.com/${R2_BUCKET}/${key}?X-Amz-Expires=${seconds}`;
   return (await client.sign(new Request(target, { method }), { aws: { signQuery: true } })).url;
@@ -91,7 +91,8 @@ Deno.serve(async (req) => {
       // Finished moments: charge once (the job id doubles as the credit request id)
       if (job.result) {
         if (!job.charged) {
-          const cost = Math.max(1, Math.min(60, Number(job.result.minutes) || 1));
+          const mins = Math.max(1, Math.min(60, Number(job.result.minutes) || 1));
+          const cost = job.more ? Math.max(1, Math.ceil(mins / 10)) : mins; // "Find more clips" is 1 credit per 10 minutes
           const { data: spend, error: spendError } = await admin.rpc("spend_credits", {
             p_request: jobId, p_user: userId, p_tool: "clips", p_cost: cost,
           });
@@ -116,6 +117,25 @@ Deno.serve(async (req) => {
       if (size <= 0 || size > 500 * 1024 * 1024) return send({ error: "Videos can be at most 500 MB." }, 400);
       const objectKey = `u/${userId}/${crypto.randomUUID()}.${ext}`;
       return send({ key: objectKey, putUrl: await r2Url("PUT", objectKey, 3600) });
+    }
+
+    // ---- Logo and music: private files kept per person, used when making clips ----
+    if (action === "brand_upload" || action === "brand_remove") {
+      if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);
+      const kind = body.kind === "music" ? "music" : body.kind === "logo" ? "logo" : "";
+      if (!kind) return send({ error: "Bad request." }, 400);
+      const brandKey = `brand/${userId}/${kind}`;
+      if (action === "brand_remove") {
+        await fetch(await r2Url("DELETE", brandKey, 60), { method: "DELETE" }).catch(() => null);
+        return send({ ok: true });
+      }
+      const ext = String(body.name || "").split(".").pop()?.toLowerCase() || "";
+      const okExt = kind === "logo" ? ["png", "jpg", "jpeg", "webp"] : ["mp3", "m4a", "wav", "aac", "ogg"];
+      if (!okExt.includes(ext)) return send({ error: kind === "logo" ? "Please choose a png, jpg or webp image." : "Please choose an mp3, m4a, wav, aac or ogg file." }, 400);
+      const size = Number(body.size) || 0;
+      const maxSize = kind === "logo" ? 3 * 1024 * 1024 : 25 * 1024 * 1024;
+      if (size <= 0 || size > maxSize) return send({ error: kind === "logo" ? "The logo can be at most 3 MB." : "The music file can be at most 25 MB." }, 400);
+      return send({ putUrl: await r2Url("PUT", brandKey, 900) });
     }
 
     // ---- Starting a job ----
@@ -143,6 +163,8 @@ Deno.serve(async (req) => {
           orig: Array.isArray(body.orig) ? body.orig.slice(0, 8).map((o: any) => ({ start: Number(o.start), end: Number(o.end) })) : undefined,
           lines: Array.isArray(body.lines) ? body.lines.slice(0, 120) : undefined,
           captions: body.captions === true, vertical: body.vertical === true,
+          ...(r2Ready && body.logo === true ? { logoUrl: await r2Url("GET", `brand/${userId}/logo`, 7200), logoPos: String(body.logoPos || ""), logoSize: String(body.logoSize || "") } : {}),
+          ...(r2Ready && body.music === true ? { musicUrl: await r2Url("GET", `brand/${userId}/music`, 7200), musicVol: String(body.musicVol || "") } : {}),
         }),
       });
       const d = await r.json().catch(() => ({}));
@@ -159,8 +181,11 @@ Deno.serve(async (req) => {
         async: true, owner: userId, url: source,
         count: Math.max(1, Math.min(3, parseInt(body.count, 10) || 3)),
         maxSeconds: Math.max(20, Math.min(180, parseInt(body.maxSeconds, 10) || 60)),
-        maxMinutes: Math.min(60, available),
+        maxMinutes: body.more === true ? Math.min(60, available * 10) : Math.min(60, available),
         mode: body.mode === "reel" ? "reel" : "clips",
+        more: body.more === true,
+        moreOf: body.more === true ? String(body.moreOf || "") : undefined,
+        avoid: Array.isArray(body.avoid) ? body.avoid.slice(0, 30).map((r: any) => [Number(r?.[0]), Number(r?.[1])]) : undefined,
       }),
     });
     const d = await r.json().catch(() => ({}));
