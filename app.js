@@ -1158,8 +1158,24 @@ async function saveResult(title, content, sources) {
   if (error) {
     console.error("Save error:", error);
     showMessage($("generatorMessage"), "Result ready, but it could not be saved. Copy it now.");
+    return;
   }
+  loadDash(); // redraw "Your week" right away
 }
+
+// Work that is not a saved result (Clips) is counted in "Your week" from this device
+function workKey() { return "auc_work_" + (currentUser ? currentUser.id : ""); }
+function localWork() {
+  try {
+    const cut = Date.now() - 7 * 86400000;
+    return (JSON.parse(localStorage.getItem(workKey()) || "[]") || []).filter(t => t > cut);
+  } catch (e) { return []; }
+}
+window.logWork = function () {
+  if (!currentUser) return;
+  try { localStorage.setItem(workKey(), JSON.stringify(localWork().concat(Date.now()).slice(-200))); } catch (e) {}
+  drawDashboard();
+};
 
 // Rebuilds enough of the request to refine an old result
 function jobFromTitle(title) {
@@ -2197,6 +2213,7 @@ async function loadDash() {
       supabaseClient.from("saved_results").select("created_at").gte("created_at", since).limit(500),
       supabaseClient.from("clients").select("id").limit(1000)
     ]);
+    if (week.error) console.error("Week chart error:", week.error);
     dashWeek = week.error ? [] : (week.data || []);
     dashClients = clients.error ? null : (clients.data || []).length;
     drawDashboard();
@@ -2244,7 +2261,7 @@ function drawDashboard() {
     day.setDate(day.getDate() - i);
     days.push({ start: day.getTime(), label: day.toLocaleDateString(undefined, { weekday: "short" }).slice(0, 3), count: 0 });
   }
-  dashWeek.forEach(item => {
+  dashWeek.concat(currentUser ? localWork().map(t => ({ created_at: new Date(t).toISOString() })) : []).forEach(item => {
     const time = new Date(item.created_at).getTime();
     const slot = days.slice().reverse().find(day => time >= day.start);
     if (slot) slot.count++;
@@ -2254,7 +2271,7 @@ function drawDashboard() {
   $("dashWeekSub").textContent = total === 1 ? "result created" : "results created";
   drawTicks("dashWeekTicks", Math.min(20, total * 2));
   $("dashChartTotal").textContent = currentUser
-    ? (total ? `${total} ${total === 1 ? "result" : "results"} in the last 7 days` : "Nothing yet. Create a result to see your week.")
+    ? (total ? `${total} ${total === 1 ? "result" : "results"} in the last 7 days` : "Nothing yet. Make a result or a clip to see your week.")
     : "Log in to see your week.";
   const peak = Math.max(1, ...days.map(day => day.count));
   const bars = $("dashBars");

@@ -79,6 +79,7 @@ window.Clips = (function () {
       var n = state.reel ? 1 : state.moments.length;
       showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       render();
+      if (window.logWork) window.logWork();
       if (typeof loadProfile === "function") loadProfile();
     } catch (e) {
       showMessage(msg, e.message);
@@ -144,6 +145,7 @@ window.Clips = (function () {
         '<button type="button" class="secondary-btn clip-schedule">Schedule a post</button></div>';
       card._blob = res.data; card._name = name;
       showMessage(msg, "Your clip is ready.", "success");
+      if (window.logWork) window.logWork();
     } catch (e) {
       showMessage(msg, e.message);
     } finally { btn.disabled = false; }
