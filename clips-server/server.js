@@ -106,9 +106,9 @@ function friendlyYtError(text) {
   return "Could not get that video from the link. This feature is experimental. Please try a Google Drive link instead.";
 }
 
-function runYtDlp(url, dir, onProgress) {
+function runYtDlp(url, dir, onProgress, extra = []) {
   return new Promise((resolve, reject) => {
-    const args = ["--no-playlist", "--no-warnings", "--max-filesize", "1500M", "--match-filters", "duration <= 1800",
+    const args = [...extra, "--no-playlist", "--no-warnings", "--max-filesize", "1500M", "--match-filters", "duration <= 1800",
       "-f", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4",
       "--socket-timeout", "30", "--retries", "2", "--js-runtimes", "node", "--remote-components", "ejs:github",
       "--newline", "--progress-template", "download:%(progress._percent_str)s", "-o", path.join(dir, "dl.%(ext)s"), url];
@@ -129,7 +129,7 @@ function runYtDlp(url, dir, onProgress) {
     p.on("error", () => { clearTimeout(timer); reject(new Error("The video downloader is not available on the server.")); });
     p.on("close", code => {
       clearTimeout(timer);
-      if (code !== 0) return reject(new Error(friendlyYtError(err)));
+      if (code !== 0) { console.error("yt-dlp failed:", err.slice(-500)); const e = new Error(friendlyYtError(err)); e.raw = err; return reject(e); }
       const f = fs.readdirSync(dir).find(n => n.startsWith("dl."));
       f ? resolve(path.join(dir, f)) : reject(new Error(friendlyYtError(err)));
     });
@@ -142,7 +142,13 @@ async function fetchInto(rawUrl, dest, onProgress) {
   if (u.protocol !== "https:") throw new Error("Only https links are allowed.");
   if (SOCIAL_HOST.test(u.hostname)) {
     const tmp = path.dirname(dest);
-    const file = await runYtDlp(u.toString(), tmp, onProgress);
+    let file;
+    try { file = await runYtDlp(u.toString(), tmp, onProgress); }
+    catch (e) {
+      // Second try for YouTube: other player clients often get past the "sign in" check
+      if (!/(^|\.)(youtube\.com|youtu\.be)$/i.test(u.hostname) || !/Sign in|bot|confirm you|login|403|429/i.test(e.raw || "")) throw e;
+      file = await runYtDlp(u.toString(), tmp, onProgress, ["--extractor-args", "youtube:player_client=tv_simply,android_vr,web_safari"]);
+    }
     fs.renameSync(file, dest);
     return;
   }

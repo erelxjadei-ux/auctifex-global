@@ -31,9 +31,9 @@
   var SIZES = [["Small", 0.92], ["Normal", 1], ["Large", 1.1], ["Extra large", 1.2]];
 
   var DEFAULT = {
-    preset: "silver", bg: PRESETS.silver.bg, card: PRESETS.silver.card,
-    text: PRESETS.silver.text, accent: PRESETS.silver.accent,
-    font: "system", radius: 22, scale: 1, glow: true
+    preset: "midnight", bg: PRESETS.midnight.bg, card: PRESETS.midnight.card,
+    text: PRESETS.midnight.text, accent: PRESETS.midnight.accent,
+    font: "serif", radius: 22, scale: 1, glow: true
   };
 
   // ---------- colour helpers ----------
