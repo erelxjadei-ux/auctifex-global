@@ -1514,3 +1514,5 @@ a { color: var(--accent); }
 .clip-sec-len { white-space: nowrap; }
 #clipsSections .clip-trim { grid-template-columns: 1fr 1fr; margin-bottom: 6px; }
 #clipsSections input[type="text"] { width: 100%; box-sizing: border-box; }
+/* W.F 95: the top banner stays in place while scrolling */
+.site-header { position: sticky; top: 0; z-index: 50; background: var(--bg-a); }
