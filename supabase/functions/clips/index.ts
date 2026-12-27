@@ -111,7 +111,7 @@ Deno.serve(async (req) => {
           await fetch(`${server}/job/${jobId}/charged`, { method: "POST", headers: hdr, body: JSON.stringify({ cost: paid }) });
           job.cost = paid;
         }
-        return send({ ...out, success: true, cost: job.cost, minutes: job.result.minutes, duration: job.result.duration, moments: job.result.moments, reel: job.result.reel });
+        return send({ ...out, success: true, cost: job.cost, minutes: job.result.minutes, duration: job.result.duration, moments: job.result.moments, reel: job.result.reel, sections: job.result.sections || [] });
       }
       return send(out);
     }

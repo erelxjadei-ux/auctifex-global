@@ -1505,3 +1505,10 @@ a { color: var(--accent); }
 .clip-trim-row .secondary-btn, .clip-line-del { padding: 6px 12px; min-width: 0; }
 .clip-line-row { display: flex; gap: 8px; align-items: center; }
 .clip-line-row .clip-line { flex: 1; min-width: 0; }
+
+/* Choose your own sections (W.F 93) */
+.clip-sec { align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.clip-sec input { margin-top: 4px; flex: none; }
+.clip-sec span { color: var(--muted); }
+.clip-sec b { color: var(--text); }
+.clip-sec-len { white-space: nowrap; }

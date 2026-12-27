@@ -151,7 +151,7 @@ window.Clips = (function () {
     state.busy = true; state.url = url; state.upload = "";
     state.maxSeconds = +$("clipsLength").value;
     state.mode = document.querySelector('input[name="clipsMode"]:checked').value;
-    state.reel = null; state.moments = []; state.cutsBy = {}; state.batches = 1;
+    state.reel = null; state.moments = []; state.sections = []; state.cutsBy = {}; state.batches = 1; paintSections();
     brandFromUser(); paintBrand();
     $("clipsMoreBox").classList.add("hidden");
     $("clipsFind").disabled = true;
@@ -165,10 +165,11 @@ window.Clips = (function () {
       if (!data.success) throw new Error(data.error || "Could not look at this video.");
       state.moments = data.moments || [];
       state.reel = data.reel || null;
-      (state.reel ? state.reel.parts : state.moments).forEach(function (p) { p.os = p.start; p.oe = p.end; p.aid = started.jobId; }); // remember what the AI wrote subtitles for
+      state.sections = data.sections || [];
+      (state.reel ? state.reel.parts : state.moments).forEach(function (p) { if (p.os == null) { p.os = p.start; p.oe = p.end; } p.aid = started.jobId; }); // remember what the AI wrote subtitles for
       var n = state.reel ? 1 : state.moments.length;
       showMessage(msg, (state.reel ? "Your highlights reel is ready to make" : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
-      render();
+      render(); paintSections();
       if (window.logWork) window.logWork();
       if (typeof loadProfile === "function") loadProfile();
     } catch (e) {
@@ -194,11 +195,11 @@ window.Clips = (function () {
     try {
       showMessage(msg, "Starting...", "success");
       var started = await call({ url: state.url, upload: state.upload || undefined, owns: true, count: 3, maxSeconds: state.maxSeconds, mode: "clips", more: true, moreOf: state.moreOf,
-        avoid: state.moments.map(function (m) { return [m.os, m.oe]; }) });
+        avoid: state.moments.map(function (m) { return [Math.min(m.os, m.start), Math.max(m.oe, m.end)]; }) });
       var data = await track(started.jobId, msg, "Starting");
       if (!data.success) throw new Error(data.error || "Could not find more clips.");
       var fresh = data.moments || [], from = state.moments.length;
-      fresh.forEach(function (p) { p.os = p.start; p.oe = p.end; p.aid = started.jobId; });
+      fresh.forEach(function (p) { if (p.os == null) { p.os = p.start; p.oe = p.end; } p.aid = started.jobId; });
       state.moments = state.moments.concat(fresh); state.moreOf = started.jobId; state.batches++;
       showMessage(msg, "Found " + fresh.length + " more clip" + (fresh.length === 1 ? "" : "s") + ". " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       $("clipsResults").insertAdjacentHTML("beforeend", fresh.map(function (m, k) { return cardHtml(m, from + k); }).join(""));
@@ -210,6 +211,55 @@ window.Clips = (function () {
     } finally {
       state.busy = false; $("clipsMore").disabled = false; $("clipsFind").disabled = false;
     }
+  }
+
+  // ---- Choose your own sections (W.F 93): the AI lists the chapters of the video; the user ticks the ones to clip ----
+  function paintSections() {
+    var box = $("clipsSections");
+    if (!box) return;
+    var list = state.sections || [];
+    if (!list.length) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    var go = state.reel ? "Make my own reel from the ticked sections" : "Add the ticked sections as clips";
+    box.innerHTML = '<details class="clip-edit"><summary>Or choose the sections you want (' + list.length + ")</summary><div class=\"clip-edit-body\">" +
+      '<p class="welcome-description">Tick up to ' + (state.reel ? 6 : 3) + ' sections. ' + (state.reel ? "Your reel is built from the start of each ticked section, sharing your chosen total length between them." : "Each clip starts at the beginning of the section and runs up to your chosen length.") + " No extra credits are used.</p>" +
+      list.map(function (x, i) {
+        return '<label class="th-check clip-sec"><input type="checkbox" class="clip-sec-pick" data-s="' + i + '"><span><b>' + mmss(x.start) + "–" + mmss(x.end) + " · " + esc(x.title) + "</b><br>" + esc(x.summary) + ' <span class="clip-sec-len">(' + Math.round(x.end - x.start) + " sec)</span></span></label>";
+      }).join("") +
+      '<div class="th-actions"><button type="button" class="secondary-btn clip-sec-go">' + go + "</button></div></div></details>";
+  }
+
+  function pickedSections() {
+    return Array.prototype.map.call(document.querySelectorAll("#clipsSections .clip-sec-pick:checked"), function (c) { return state.sections[+c.dataset.s]; });
+  }
+
+  function useSections() {
+    var picks = pickedSections(), msg = $("clipsMessage");
+    if (!picks.length) return toast("Tick at least one section first.");
+    var max = state.reel ? 6 : 3;
+    if (picks.length > max) return toast("Tick at most " + max + " sections.");
+    var aid = state.analysisId, target = state.maxSeconds || 60;
+    var mk = function (x, len) {
+      var e = Math.round(Math.min(x.end, x.start + len) * 10) / 10;
+      // no subtitle lines yet: the whole part counts as "new seconds", so they are written when the clip is made
+      return { start: x.start, end: e, os: x.start, oe: Math.round((x.start + 0.01) * 100) / 100, lines: [], title: x.title, summary: x.summary, tags: [], score: 0, aid: aid };
+    };
+    if (state.reel) {
+      var share = Math.floor(target / picks.length), parts = picks.map(function (x) { return mk(x, share); }).filter(function (p) { return p.end - p.start >= 3; });
+      if (!parts.length) return toast("Those sections are too short.");
+      parts.sort(function (a, b) { return a.start - b.start; });
+      state.reel = { title: "My highlights reel", summary: picks.map(function (x) { return x.title; }).join(". "), tags: [], parts: parts,
+        seconds: Math.round(parts.reduce(function (t, p) { return t + (p.end - p.start); }, 0)) };
+      render();
+      showMessage(msg, "Your reel is built from the sections you ticked. Tap Make highlights reel.", "success");
+    } else {
+      var from = state.moments.length, added = picks.map(function (x) { return mk(x, target); });
+      state.moments = state.moments.concat(added);
+      $("clipsResults").insertAdjacentHTML("beforeend", added.map(function (m, k) { return cardHtml(m, from + k); }).join(""));
+      refreshEdits(); syncBrandRows(); updateMoreBox();
+      showMessage(msg, added.length + " clip" + (added.length === 1 ? "" : "s") + " added from your sections. Tap Make clip on each one.", "success");
+    }
+    document.querySelectorAll("#clipsSections .clip-sec-pick").forEach(function (c) { c.checked = false; });
   }
 
   var BRAND_ROWS = '<label class="th-check clip-brand-logo hidden"><input type="checkbox" class="clip-logo" checked> Add my logo</label>' +
@@ -393,10 +443,11 @@ window.Clips = (function () {
       '<p class="welcome-description">Only use music you own or have permission to use. Songs you do not own can get your post muted or removed by TikTok, Instagram and YouTube.</p>' +
       '</div></details>' +
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
-      '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsResults"></div>' +
+      '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsSections" class="hidden"></div><div id="clipsResults"></div>' +
       '<div id="clipsMoreBox" class="hidden"><button id="clipsMore" class="secondary-btn" type="button">Find 3 more clips</button><p id="clipsMoreNote" class="welcome-description"></p></div>';
     $("clipsFind").addEventListener("click", find);
     $("clipsMore").addEventListener("click", findMore);
+    $("clipsSections").addEventListener("click", function (e) { if (e.target.closest(".clip-sec-go")) useSections(); });
     $("clipsLogoFile").addEventListener("change", function () { brandUpload("logo"); });
     $("clipsMusicFile").addEventListener("change", function () { brandUpload("music"); });
     $("clipsLogoLinkSave").addEventListener("click", function () { brandLink("logo"); });
@@ -424,8 +475,8 @@ window.Clips = (function () {
         box.querySelectorAll(".th-sizes .th-size").forEach(function (l) { l.classList.toggle("on", l.contains(r) ? r.checked : !r.checked); });
         var reel = r.value === "reel";
         $("clipsCountBox").classList.toggle("hidden", reel);
-        $("clipsLengthLabel").textContent = reel ? "Total length" : "Longest clip";
-        $("clipsModeHelp").textContent = reel ? "One short video made from the best parts of your video, joined together." : "Separate clips, each one unbroken piece of the video. You choose how many (up to 3, one credit charge covers all).";
+        $("clipsLengthLabel").textContent = reel ? "Total length" : "Clip length";
+        $("clipsModeHelp").textContent = reel ? "One short video made from the best parts of your video, joined together." : "Separate clips, each one unbroken piece of the video, aiming for the length you choose. You choose how many (up to 3, one credit charge covers all).";
       });
     });
     $("clipsResults").addEventListener("input", function (e) {

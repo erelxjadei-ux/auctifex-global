@@ -272,6 +272,7 @@ function cleanMoments(raw, duration, count, maxLen, sil = []) {
     if (out.some(o => start < o.end && end > o.start)) continue;
     out.push({
       start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10,
+      os: Math.round(start * 10) / 10, oe: Math.round(end * 10) / 10, // what the AI wrote subtitles for
       lines: cleanLines(m.lines, start, end),
       title: String(m.title || "").slice(0, 90),
       summary: String(m.summary || "").slice(0, 300),
@@ -280,7 +281,32 @@ function cleanMoments(raw, duration, count, maxLen, sil = []) {
     });
   }
   out.sort((a, b) => b.score - a.score);
-  return out.slice(0, count).sort((a, b) => a.start - b.start);
+  const kept = out.slice(0, count).sort((a, b) => a.start - b.start);
+  // The chosen length is the target: a clip that came out short grows toward it, but never into the next clip
+  kept.forEach((m, i) => {
+    if (m.end - m.start >= maxLen * 0.85) return;
+    const limit = Math.min(duration, kept[i + 1] ? kept[i + 1].start : duration, m.start + maxLen);
+    if (limit <= m.end) return;
+    m.end = Math.round(Math.min(limit, Math.max(snapEnd(m.start + maxLen, sil, duration), m.end)) * 10) / 10;
+  });
+  return kept;
+}
+
+// The chapters of the whole video, so the user can pick the section they want
+function cleanSections(raw, duration) {
+  let r;
+  try { r = JSON.parse(raw); } catch { const m = String(raw).match(/\{[\s\S]*\}/); try { r = m && JSON.parse(m[0]); } catch { r = null; } }
+  const list = r && !Array.isArray(r) && Array.isArray(r.sections) ? r.sections : [];
+  const out = [];
+  for (const x of list.slice().sort((a, b) => Number(a.start) - Number(b.start))) {
+    let start = Number(x.start), end = Number(x.end);
+    if (!(start >= 0) || !(end > start) || start >= duration) continue;
+    end = Math.min(end, duration);
+    if (out.length && start < out[out.length - 1].end) start = out[out.length - 1].end;
+    if (end - start < 10) continue;
+    out.push({ start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10, title: String(x.title || "").slice(0, 70), summary: String(x.summary || "").slice(0, 200) });
+  }
+  return out.slice(0, 14);
 }
 
 function cleanReel(raw, duration, maxLen, sil = []) {
@@ -303,10 +329,21 @@ function cleanReel(raw, duration, maxLen, sil = []) {
     const room = maxLen - total;
     if (room < 3) break;
     const len = Math.min(p.end - p.start, room);
-    kept.push({ start: p.start, end: p.start + len, lines: cleanLines(p.lines, p.start, p.start + len) });
+    kept.push({ start: p.start, end: p.start + len, os: p.start, oe: p.start + len, lines: cleanLines(p.lines, p.start, p.start + len) });
     total += len;
   }
   if (!kept.length || total < 8) throw new Error("No clear highlights were found in this video.");
+  // The chosen total is the target: a short reel grows toward it by letting parts run on a little, never into the next part
+  if (total < maxLen * 0.9) {
+    let deficit = maxLen - total;
+    kept.forEach((p, i) => {
+      if (deficit <= 0) return;
+      const limit = Math.min(duration, kept[i + 1] ? kept[i + 1].start : duration);
+      const add = Math.min(deficit, Math.max(0, limit - p.end), 30);
+      if (add < 1) return;
+      p.end = Math.round((p.end + add) * 10) / 10; deficit -= add; total += add;
+    });
+  }
   return {
     title: String(r.title || "").slice(0, 90), summary: String(r.summary || "").slice(0, 300),
     tags: (Array.isArray(r.tags) ? r.tags : []).map(t => String(t).replace(/[^\p{L}\p{N}_]/gu, "")).filter(Boolean).slice(0, 8),
@@ -314,23 +351,26 @@ function cleanReel(raw, duration, maxLen, sil = []) {
   };
 }
 
-async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride, avoidNote = "") {
+const SECTIONS_ASK = " Also list 6 to 12 sections that cover the whole recording from start to end, in order, like chapters. Each section: {\"start\":number,\"end\":number,\"title\":short title,\"summary\":one short sentence saying what is talked about in it}. Each section must be at least 30 seconds long. Write them in the language spoken in the recording.";
+const REEL_SECTIONS_ASK = " Inside the same JSON object also include \"sections\": a list of 6 to 12 chapters that cover the whole recording from start to end, in order. Each chapter: {\"start\":number,\"end\":number,\"title\":short title,\"summary\":one short sentence saying what is talked about in it}, at least 30 seconds long, written in the language spoken in the recording.";
+async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride, avoidNote = "", withSections = false) {
+  const partMax = Math.max(25, Math.ceil(maxLen / 3)), lo = Math.max(20, Math.round(maxLen * 0.8));
   const prompt = promptOverride ? promptOverride : reel ?
     "You are an editor making ONE short highlights video from this recording (" + mmss(duration) + " long). " +
-    "Listen and pick 3 to 6 of the most interesting short moments from different places in the recording, in the order they happen. " +
-    "Each moment must start at the beginning of a sentence and end at the end of one, and be between 5 and 25 seconds. " +
-    "Together they must add up to about " + maxLen + " seconds and never more. They must not overlap. Give start and end in seconds from the beginning. " +
+    "Listen and pick " + (maxLen <= 60 ? "3 to 6" : "4 to 8") + " of the most interesting short moments from different places in the recording, in the order they happen. " +
+    "Each moment must start at the beginning of a sentence and end at the end of one, and be between 5 and " + partMax + " seconds. " +
+    "Together they must add up to between " + Math.round(maxLen * 0.9) + " and " + maxLen + " seconds, never more than " + maxLen + ". They must not overlap. Give start and end in seconds from the beginning. " +
     "Reply with only a JSON object: {\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"parts\":[{\"start\":number,\"end\":number,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}]}. Each part's lines must cover everything spoken in that part, in order, with times in seconds from the beginning of the recording. " +
-    "Write the title, summary and tags in the language spoken in the recording." :
+    "Write the title, summary and tags in the language spoken in the recording." + (withSections ? REEL_SECTIONS_ASK : "") :
     "You are an editor making short social media clips from this recording (" + mmss(duration) + " long). " +
     "Listen to it and pick the " + count + " most interesting, shareable moments: strong opinions, stories, surprising facts, useful tips, emotional or funny moments. " +
-    "Each clip must start at the beginning of a thought and end at the end of one, be between 20 and " + maxLen + " seconds, and must not overlap another. " +
+    "Each clip must start at the beginning of a thought and end at the end of one, be between " + lo + " and " + maxLen + " seconds long (aim for about " + maxLen + " seconds whenever the thought lasts that long), and must not overlap another. " +
     "Give start and end in seconds from the beginning of the recording. " +
-    "Reply with only a JSON array. Each item: {\"start\":number,\"end\":number,\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"score\":1-10 how likely it is to do well,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}. The lines must cover everything spoken in that clip, in order, with times in seconds from the beginning of the recording. " +
-    "Write the title, summary and tags in the language spoken in the recording." + avoidNote;
+    "Reply with only a JSON object {\"moments\":[...]" + (withSections ? ",\"sections\":[...]" : "") + "}. Each item of moments: {\"start\":number,\"end\":number,\"title\":short catchy title,\"summary\":one or two sentences for a caption,\"tags\":[3 to 6 hashtag words without #],\"score\":1-10 how likely it is to do well,\"lines\":[{\"start\":number,\"end\":number,\"text\":\"the words spoken, 3 to 7 words\"}]}. The lines must cover everything spoken in that clip, in order, with times in seconds from the beginning of the recording. " +
+    "Write the title, summary and tags in the language spoken in the recording." + (withSections ? SECTIONS_ASK : "") + avoidNote;
   const payload = JSON.stringify({
     contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mp3", data: audioB64 } }, { text: prompt }] }],
-    generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 8192 }
+    generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 16384 }
   });
   // If one model is busy, wait briefly, retry, then fall back to the next model
   const models = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter(m => m !== GEMINI_MODEL)];
@@ -406,10 +446,11 @@ async function runAnalyze(body, report) {
     let answer, sil;
     const avoid = (Array.isArray(body.avoid) ? body.avoid : []).slice(0, 30).map(r => [Number(r && r[0]), Number(r && r[1])]).filter(r => r[0] >= 0 && r[1] > r[0]);
     const avoidNote = avoid.length ? " Do NOT choose anything that overlaps these parts, which were already used (in seconds): " + avoid.map(r => Math.round(r[0]) + " to " + Math.round(r[1])).join(", ") + "." : "";
-    try { [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel, undefined, avoidNote), detectSilences(audio)]); }
+    const withSections = !avoid.length; // a "find more" search keeps the sections the user already has
+    try { [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel, undefined, avoidNote, withSections), detectSilences(audio)]); }
     finally { clearInterval(timer); }
     report(94, "Finishing");
-    const base = { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60) };
+    const base = { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), sections: withSections ? cleanSections(answer, duration) : [] };
     if (reel) return { ...base, reel: cleanReel(answer, duration, maxLen, sil) };
     const moments = cleanMoments(answer, duration, count, maxLen, sil)
       .filter(m => !avoid.some(r => Math.min(m.end, r[1]) - Math.max(m.start, r[0]) > 3)); // never repeat a clip the user already has
