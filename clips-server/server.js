@@ -45,14 +45,14 @@ async function checkUrl(raw) {
   return u;
 }
 
-async function download(rawUrl, dest, hops = 0, onProgress) {
+async function download(rawUrl, dest, hops = 0, onProgress, maxBytes = MAX_SOURCE_BYTES) {
   if (hops > 4) throw new Error("Too many redirects.");
   const u = await checkUrl(rawUrl);
   return new Promise((resolve, reject) => {
     const req = https.get(u, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
-        return resolve(download(new URL(res.headers.location, u).toString(), dest, hops + 1, onProgress));
+        return resolve(download(new URL(res.headers.location, u).toString(), dest, hops + 1, onProgress, maxBytes));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error("Could not download the video (" + res.statusCode + ").")); }
       let size = 0;
@@ -61,7 +61,7 @@ async function download(rawUrl, dest, hops = 0, onProgress) {
       res.on("data", chunk => {
         size += chunk.length;
         if (onProgress) onProgress(known ? Math.min(0.99, size / known) : Math.min(0.9, size / (300 * 1024 * 1024)));
-        if (size > MAX_SOURCE_BYTES) { req.destroy(new Error("The video file is too large.")); }
+        if (size > maxBytes) { req.destroy(new Error("The file is too large.")); }
       });
       res.pipe(out);
       out.on("finish", () => resolve(size));
@@ -510,6 +510,7 @@ function hasAudio(file) {
 }
 
 impl.fetchBrand = fetchBrand;
+impl.download = download;
 async function brandPass(file, body, vertical, seconds, dir, onFrac) {
   const wantLogo = typeof body.logoUrl === "string" && body.logoUrl, wantMusic = typeof body.musicUrl === "string" && body.musicUrl;
   if (!wantLogo && !wantMusic) return;
@@ -682,6 +683,32 @@ async function jobRoutes(req, res) {
   return null;
 }
 
+// W.F 91: save a logo or song from a link into the person's private storage (so it never breaks later)
+const kindProbe = file => new Promise(resolve => {
+  const p = spawn("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", file], { stdio: ["ignore", "pipe", "ignore"] });
+  let out = ""; p.stdout.on("data", d => { out += d; });
+  p.on("close", () => resolve(out)); p.on("error", () => resolve(""));
+});
+async function brandFetchRoute(req, res) {
+  const body = await readBody(req);
+  const kind = body.kind === "music" ? "music" : "logo";
+  const max = kind === "logo" ? 3 * 1024 * 1024 : 25 * 1024 * 1024;
+  let put;
+  try { put = new URL(String(body.putUrl || "")); } catch { return json(res, 400, { error: "Bad request." }); }
+  if (put.protocol !== "https:" || !BRAND_HOST.test(put.hostname)) return json(res, 400, { error: "Bad request." });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brand-"));
+  try {
+    const f = path.join(dir, "in");
+    try { await impl.download(String(body.url || ""), f, 0, undefined, max); }
+    catch (e) { return json(res, 400, { error: /too large/i.test(e.message) ? "That file is too large. The logo can be 3 MB and music 25 MB." : "Could not open that link. Make sure it is public and a direct link to the file." }); }
+    const kinds = await kindProbe(f);
+    if (!(kind === "logo" ? /video/.test(kinds) : /audio/.test(kinds))) return json(res, 400, { error: kind === "logo" ? "That link is not a picture. Use a link to a png, jpg or webp image." : "That link is not a sound file. Use a link to an mp3, m4a, wav, aac or ogg file." });
+    const r = await fetch(put, { method: "PUT", body: fs.readFileSync(f) });
+    if (!r.ok) return json(res, 502, { error: "Could not save the file. Try again." });
+    json(res, 200, { ok: true });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("AUCTIFEX Clips server is running"); }
@@ -690,6 +717,7 @@ const server = http.createServer(async (req, res) => {
     if (res.writableEnded) return;
     if (req.method === "POST" && req.url === "/cut") return await cut(req, res);
     if (req.method === "POST" && req.url === "/analyze") return await analyze(req, res);
+    if (req.method === "POST" && req.url === "/brand-fetch") return await brandFetchRoute(req, res);
     json(res, 404, { error: "Not found." });
   } catch (e) {
     if (!res.headersSent) json(res, 500, { error: "Something went wrong." });

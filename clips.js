@@ -118,6 +118,21 @@ window.Clips = (function () {
     } catch (e) { status.textContent = e.message; input.value = ""; return; }
     input.value = ""; paintBrand();
   }
+  async function brandLink(kind) {
+    var input = $(kind === "logo" ? "clipsLogoLink" : "clipsMusicLink"), status = $(kind === "logo" ? "clipsLogoStatus" : "clipsMusicStatus"), link = input.value.trim();
+    if (!/^https:\/\//i.test(link)) { status.textContent = "Paste a full link that starts with https://"; return; }
+    if (!currentUser) { requireLogin("Log in to save your logo and music.", "home"); return; }
+    $(kind === "logo" ? "clipsLogoLinkSave" : "clipsMusicLinkSave").disabled = true;
+    try {
+      status.textContent = "Saving from your link...";
+      await call({ action: "brand_link", kind: kind, url: link });
+      var name = "";
+      try { name = decodeURIComponent(new URL(link).pathname.split("/").filter(Boolean).pop() || ""); } catch (e) { name = ""; }
+      state.brand[kind] = true; state.brand[kind + "Name"] = name || "from your link";
+      await saveBrand(); input.value = ""; paintBrand();
+    } catch (e) { status.textContent = e.message; }
+    finally { $(kind === "logo" ? "clipsLogoLinkSave" : "clipsMusicLinkSave").disabled = false; }
+  }
   async function brandRemove(kind) {
     try { await call({ action: "brand_remove", kind: kind }); } catch (e) { /* if it fails the file is simply not used */ }
     state.brand[kind] = false; state.brand[kind + "Name"] = ""; await saveBrand(); paintBrand();
@@ -365,10 +380,14 @@ window.Clips = (function () {
       '<div id="clipsCountBox" class="hidden"><label for="clipsCount">How many clips?</label><select id="clipsCount"><option value="1">1 clip</option><option value="2">2 clips</option><option value="3" selected>3 clips</option></select></div>' +
       '<details class="clip-edit" id="clipsBrand"><summary>Your logo and music (optional)</summary><div class="clip-edit-body">' +
       '<label for="clipsLogoFile">Logo (png, jpg or webp, up to 3 MB)</label><input id="clipsLogoFile" type="file" accept="image/png,image/jpeg,image/webp">' +
+      '<label for="clipsLogoLink">Or paste a link to your logo</label><input id="clipsLogoLink" type="url" placeholder="https://… (Drive, Dropbox or direct link)" autocomplete="off">' +
+      '<div class="th-actions"><button type="button" id="clipsLogoLinkSave" class="secondary-btn">Save logo from link</button></div>' +
       '<p id="clipsLogoStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsLogoRemove" class="secondary-btn hidden">Remove logo</button></div>' +
       '<label for="clipsLogoPos">Logo corner</label><select id="clipsLogoPos"><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select>' +
       '<label for="clipsLogoSize">Logo size</label><select id="clipsLogoSize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select>' +
       '<label for="clipsMusicFile">Music (mp3, m4a, wav, aac or ogg, up to 25 MB)</label><input id="clipsMusicFile" type="file" accept="audio/*">' +
+      '<label for="clipsMusicLink">Or paste a link to your music</label><input id="clipsMusicLink" type="url" placeholder="https://… (Drive, Dropbox or direct link)" autocomplete="off">' +
+      '<div class="th-actions"><button type="button" id="clipsMusicLinkSave" class="secondary-btn">Save music from link</button></div>' +
       '<p id="clipsMusicStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsMusicRemove" class="secondary-btn hidden">Remove music</button></div>' +
       '<label for="clipsMusicVol">Music volume</label><select id="clipsMusicVol"><option value="low">Quiet, under the voice</option><option value="medium">Medium</option><option value="high">Loud</option></select>' +
       '<p class="welcome-description">Only use music you own or have permission to use. Songs you do not own can get your post muted or removed by TikTok, Instagram and YouTube.</p>' +
@@ -380,6 +399,8 @@ window.Clips = (function () {
     $("clipsMore").addEventListener("click", findMore);
     $("clipsLogoFile").addEventListener("change", function () { brandUpload("logo"); });
     $("clipsMusicFile").addEventListener("change", function () { brandUpload("music"); });
+    $("clipsLogoLinkSave").addEventListener("click", function () { brandLink("logo"); });
+    $("clipsMusicLinkSave").addEventListener("click", function () { brandLink("music"); });
     $("clipsLogoRemove").addEventListener("click", function () { brandRemove("logo"); });
     $("clipsMusicRemove").addEventListener("click", function () { brandRemove("music"); });
     [["clipsLogoPos", "pos"], ["clipsLogoSize", "size"], ["clipsMusicVol", "vol"]].forEach(function (p) {

@@ -138,6 +138,23 @@ Deno.serve(async (req) => {
       return send({ putUrl: await r2Url("PUT", brandKey, 900) });
     }
 
+    // ---- Logo or music from a link: the server fetches it once and keeps a private copy ----
+    if (action === "brand_link") {
+      if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);
+      const kind = body.kind === "music" ? "music" : body.kind === "logo" ? "logo" : "";
+      let link = "";
+      try { link = directLink(String(body.url || "").trim()); if (new URL(link).protocol !== "https:") throw new Error(); }
+      catch { return send({ error: "Paste a full https link." }, 400); }
+      if (!kind) return send({ error: "Bad request." }, 400);
+      const r = await fetch(`${server}/brand-fetch`, {
+        method: "POST", headers: hdr,
+        body: JSON.stringify({ kind, url: link, putUrl: await r2Url("PUT", `brand/${userId}/${kind}`, 300) }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return send({ error: d.error || "Could not save that link." }, 400);
+      return send({ ok: true });
+    }
+
     // ---- Starting a job ----
     let source: string;
     if (body.upload) {
