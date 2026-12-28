@@ -145,9 +145,20 @@ async function fetchInto(rawUrl, dest, onProgress) {
     let file;
     try { file = await runYtDlp(u.toString(), tmp, onProgress); }
     catch (e) {
-      // Second try for YouTube: other player clients often get past the "sign in" check
-      if (!/(^|\.)(youtube\.com|youtu\.be)$/i.test(u.hostname) || !/Sign in|bot|confirm you|login|403|429/i.test(e.raw || "")) throw e;
-      file = await runYtDlp(u.toString(), tmp, onProgress, ["--extractor-args", "youtube:player_client=tv_simply,android_vr,web_safari"]);
+      // For YouTube, try three other ways in turn (other player clients often get past the "sign in" check)
+      const blocked = /Sign in|bot|confirm you|login|403|429|blocked/i;
+      if (!/(^|\.)(youtube\.com|youtu\.be)$/i.test(u.hostname) || !blocked.test(e.raw || "")) throw e;
+      const fallbacks = [
+        ["--extractor-args", "youtube:player_client=tv_simply,android_vr,web_safari"],
+        ["--extractor-args", "youtube:player_client=mweb,tv,web_embedded"],
+        ["--extractor-args", "youtube:player_client=ios,android_creator"]
+      ];
+      let last = e;
+      for (const extra of fallbacks) {
+        try { file = await runYtDlp(u.toString(), tmp, onProgress, extra); last = null; break; }
+        catch (e2) { last = e2; if (!blocked.test(e2.raw || "")) break; }
+      }
+      if (last) throw last;
     }
     fs.renameSync(file, dest);
     return;

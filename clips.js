@@ -432,7 +432,8 @@ window.Clips = (function () {
         '<button type="button" class="secondary-btn clip-schedule">Schedule a post</button></div>';
       card._blob = res.data; card._name = name;
       state.cutsBy[aid] = (state.cutsBy[aid] || 0) + 1;
-      showMessage(msg, "Your clip is ready. " + state.cutsBy[aid] + " of " + MAX_CUTS + " cuts used for this search.", "success");
+      var left = Math.max(0, MAX_CUTS - state.cutsBy[aid]);
+      showMessage(msg, "Your clip is ready." + (left > 0 ? " You can make " + left + " more from this video at no extra cost." : " That was the last free one for this video. Search again to make more."), "success");
       if (window.logWork) window.logWork();
     } catch (e) {
       showMessage(msg, e.message);

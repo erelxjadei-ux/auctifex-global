@@ -29,6 +29,15 @@
   <link rel="stylesheet" href="style.css?v=32">
   <script src="theme.js?v=2"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    // Backup sources for the connection library: if the first one is slow or blocked, try the others before the app starts
+    (function () {
+      var urls = ["https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js", "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"];
+      for (var i = 0; i < urls.length && !(window.supabase && window.supabase.createClient); i++) {
+        document.write('<script src="' + urls[i] + '"><\/script>');
+      }
+    })();
+  </script>
 </head>
 <body>
 
@@ -679,7 +688,7 @@
 
 <script src="files.js?v=4"></script>
 <script src="app.js?v=26"></script>
-<script src="clips.js?v=23"></script>
+<script src="clips.js?v=24"></script>
 <script src="modes.js?v=2"></script>
 </body>
 </html>
