@@ -556,8 +556,8 @@ document.querySelectorAll(".buy-option").forEach(button => {
 
 // Prices shown here. The server has its own copy and decides what is charged.
 const PRICES = {
-  NGN: { sign: "₦", pack100: 4200, pack500: 18900, pack1000: 33600, social: 5600, bio: 4000, proposal: 5600, clients: 3000, clips: 7000, all: 14500, credit: 42, min: 20 },
-  USD: { sign: "$", pack100: 3, pack500: 13.5, pack1000: 24, social: 4, bio: 2.85, proposal: 4, clients: 2.15, clips: 5, all: 10.35, credit: 0.03, min: 50 }
+  NGN: { sign: "₦", pack100: 4200, pack500: 18900, pack1000: 33600, social: 4000, bio: 4000, proposal: 4000, clients: 3000, clips: 7000, all: 14500, credit: 42, min: 20 },
+  USD: { sign: "$", pack100: 3, pack500: 13.5, pack1000: 24, social: 2.85, bio: 2.85, proposal: 2.85, clients: 2.15, clips: 5, all: 10.35, credit: 0.03, min: 50 }
 };
 
 // Prices set in the admin area. The built-in numbers above stay as the fallback.
