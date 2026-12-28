@@ -1164,6 +1164,14 @@ async function saveResult(title, content, sources) {
   loadDash(); // redraw "Your week" right away
 }
 
+// Clips: one short summary per finished search goes into History (and counts in "Your week")
+window.saveClipsNote = async function (title, content) {
+  if (!currentUser || !supabaseClient) return;
+  const { error } = await supabaseClient.from("saved_results").insert({ title: title.slice(0, 200), content: content.slice(0, 30000), sources: [] });
+  if (error) { console.error("Clips note error:", error); window.logWork(); return; }
+  loadDash();
+};
+
 // Work that is not a saved result (Clips) is counted in "Your week" from this device
 function workKey() { return "auc_work_" + (currentUser ? currentUser.id : ""); }
 function localWork() {
@@ -1221,7 +1229,17 @@ async function loadHistory() {
     open.className = "secondary-btn";
     open.textContent =
       `${new Date(item.created_at).toLocaleDateString()} · ${item.title}`;
-    open.addEventListener("click", () => openSaved(item));
+    const isClips = /^Clips: /.test(item.title);
+    open.addEventListener("click", () => {
+      if (!isClips) return openSaved(item);
+      const next = open.parentElement.nextElementSibling;
+      if (next && next.classList.contains("history-note")) { next.remove(); return; }
+      const note = document.createElement("p");
+      note.className = "welcome-description history-note";
+      note.style.whiteSpace = "pre-wrap";
+      note.textContent = item.content;
+      open.parentElement.after(note);
+    });
 
     const remove = document.createElement("button");
     remove.type = "button";

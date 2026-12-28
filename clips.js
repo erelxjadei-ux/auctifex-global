@@ -5,6 +5,20 @@ window.Clips = (function () {
   var state = { brand: {}, cutsBy: {}, batches: 1, minutes: 0, moreOf: "", upload: "", analysisId: "", cuts: 0, url: "", moments: [], reels: [], mode: "reel", maxSeconds: 60, busy: false };
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  // A short summary of each finished search goes into History (the videos themselves are not kept)
+  function noteSearch(items, reel, minutes, cost, more) {
+    try {
+      var n = items.length;
+      var title = "Clips: " + n + " " + (reel ? "reel" : "clip") + (n === 1 ? "" : "s") + (more ? " (more)" : "") + " from a " + minutes + "-minute video";
+      var rows = items.map(function (m, i) {
+        if (reel) return (i + 1) + ". " + (m.title || "Highlights reel");
+        return (i + 1) + ". " + (m.title || "Clip") + " (" + mmss(m.start) + " to " + mmss(m.end) + ")" + (m.summary ? "\n   " + m.summary : "");
+      });
+      var text = rows.join("\n") + "\n\n" + cost + " credit" + (cost === 1 ? "" : "s") + " used. The video files are not kept here, so download your clips when they are ready.";
+      if (window.saveClipsNote) window.saveClipsNote(title, text); else if (window.logWork) window.logWork();
+    } catch (e) { if (window.logWork) window.logWork(); }
+  }
+
   function mmss(n) { n = Math.round(n); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); }
 
   // Progress bar under a message element, driven by real percentages from the server
@@ -187,7 +201,7 @@ window.Clips = (function () {
       var n = isReel() ? state.reels.length : state.moments.length;
       showMessage(msg, (isReel() ? "Found " + n + " highlights reel" + (n === 1 ? "" : "s") : "Found " + n + " clip" + (n === 1 ? "" : "s")) + " from your " + data.minutes + "-minute video. " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       render(); paintSections();
-      if (window.logWork) window.logWork();
+      noteSearch(isReel() ? state.reels : state.moments, isReel(), data.minutes || 1, data.cost || 0, false);
       if (typeof loadProfile === "function") loadProfile();
     } catch (e) {
       showMessage(msg, e.message);
@@ -224,7 +238,7 @@ window.Clips = (function () {
       showMessage(msg, "Found " + fresh.length + " more " + (reelMode ? "reel" : "clip") + (fresh.length === 1 ? "" : "s") + ". " + data.cost + " credit" + (data.cost === 1 ? "" : "s") + " used.", "success");
       $("clipsResults").insertAdjacentHTML("beforeend", fresh.map(function (m, k) { return reelMode ? reelHtml(m, from + k) : cardHtml(m, from + k); }).join(""));
       refreshEdits(); syncBrandRows(); updateMoreBox();
-      if (window.logWork) window.logWork();
+      noteSearch(fresh, reelMode, state.minutes || 1, data.cost || 0, true);
       if (typeof loadProfile === "function") loadProfile();
     } catch (e) {
       showMessage(msg, e.message);
