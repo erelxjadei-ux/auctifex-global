@@ -57,9 +57,21 @@ window.Clips = (function () {
     return (error && error.message) || "Something went wrong.";
   }
 
+  // iPhones sometimes give files a missing or unusual name (or HEIC photos): make a safe name from the file type
+  var TYPE_EXT = { "video/quicktime": "mov", "video/mp4": "mp4", "video/x-m4v": "m4v", "video/webm": "webm", "video/x-matroska": "mkv",
+    "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+    "audio/aac": "aac", "audio/wav": "wav", "audio/x-wav": "wav", "audio/ogg": "ogg" };
+  function safeName(file) {
+    var name = String(file.name || ""), m = name.match(/\.([A-Za-z0-9]{2,5})$/), ext = m ? m[1].toLowerCase() : "";
+    if (ext === "jpeg") ext = "jpg";
+    var fromType = TYPE_EXT[String(file.type || "").toLowerCase()];
+    if (!ext && fromType) return (name || "file") + "." + fromType;
+    return name;
+  }
+
   // Sends the phone's video straight to storage with a short-lived signed link, showing real upload progress
   async function uploadFile(file, msg) {
-    var d = await call({ action: "upload_start", name: file.name, size: file.size });
+    var d = await call({ action: "upload_start", name: safeName(file), size: file.size });
     var bar = makeBar(msg);
     try {
       bar.set(0, "Uploading your video");
@@ -109,9 +121,13 @@ window.Clips = (function () {
     var input = $(kind === "logo" ? "clipsLogoFile" : "clipsMusicFile"), file = input.files[0], status = $(kind === "logo" ? "clipsLogoStatus" : "clipsMusicStatus");
     if (!file) return;
     if (!currentUser) { requireLogin("Log in to save your logo and music.", "home"); return; }
+    if (/\.(heic|heif)$/i.test(file.name || "") || /heic|heif/i.test(file.type || "")) {
+      status.textContent = "This photo is in an iPhone-only format (HEIC). Please choose a screenshot, a png or a jpg instead.";
+      input.value = ""; return;
+    }
     try {
       status.textContent = "Uploading 0%";
-      var d = await call({ action: "brand_upload", kind: kind, name: file.name, size: file.size });
+      var d = await call({ action: "brand_upload", kind: kind, name: safeName(file), size: file.size });
       await putFile(d.putUrl, file, function (pct) { status.textContent = "Uploading " + Math.min(99, pct) + "%"; });
       state.brand[kind] = true; state.brand[kind + "Name"] = file.name;
       await saveBrand();
@@ -474,7 +490,7 @@ window.Clips = (function () {
     box.innerHTML =
       '<label>Where is your video?</label>' +
       '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsSrc" value="link" checked hidden>Paste a link</label><label class="th-size"><input type="radio" name="clipsSrc" value="file" hidden>Upload from phone</label></div>' +
-      '<div id="clipsFileBox" class="hidden"><label for="clipsFile">Video from your phone</label><input id="clipsFile" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/*">' +
+      '<div id="clipsFileBox" class="hidden"><label for="clipsFile">Video from your phone</label><input id="clipsFile" type="file" accept="video/*">' +
       '<p class="welcome-description">Up to 500 MB and 60 minutes. Best on Wi-Fi. Your upload is deleted after 7 days.</p></div>' +
       '<div id="clipsLinkBox">' +
       '<label for="clipsUrl">Video link</label>' +
@@ -488,7 +504,7 @@ window.Clips = (function () {
       '<label class="th-check"><input id="clipsOwns" type="checkbox"> I own this video or have permission to use it</label>' +
       '<div id="clipsCountBox" class="hidden"><label for="clipsCount">How many clips?</label><select id="clipsCount"><option value="1">1 clip</option><option value="2">2 clips</option><option value="3" selected>3 clips</option></select></div>' +
       '<details class="clip-edit" id="clipsBrand"><summary>Your logo and music (optional)</summary><div class="clip-edit-body">' +
-      '<label for="clipsLogoFile">Logo (png, jpg or webp, up to 3 MB)</label><input id="clipsLogoFile" type="file" accept="image/png,image/jpeg,image/webp">' +
+      '<label for="clipsLogoFile">Logo (png, jpg or webp, up to 3 MB)</label><input id="clipsLogoFile" type="file" accept="image/*">' +
       '<label for="clipsLogoLink">Or paste a link to your logo</label><input id="clipsLogoLink" type="url" placeholder="https://… (Drive, Dropbox or direct link)" autocomplete="off">' +
       '<div class="th-actions"><button type="button" id="clipsLogoLinkSave" class="secondary-btn">Save logo from link</button></div>' +
       '<p id="clipsLogoStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsLogoRemove" class="secondary-btn hidden">Remove logo</button></div>' +
