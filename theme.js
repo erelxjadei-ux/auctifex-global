@@ -69,7 +69,19 @@
     return out;
   }
   function load() {
-    try { var raw = localStorage.getItem(KEY); if (raw) return clean(JSON.parse(raw)); } catch (e) {}
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (raw) {
+        var saved = JSON.parse(raw);
+        // W.F 103: Midnight Blue is the new base. A phone still on the old black default moves over once.
+        if (saved && saved.preset === "silver" && !localStorage.getItem(KEY + "_blue")) {
+          localStorage.setItem(KEY + "_blue", "1");
+          saved = Object.assign({}, saved, { preset: "midnight", bg: PRESETS.midnight.bg, card: PRESETS.midnight.card, text: PRESETS.midnight.text, accent: PRESETS.midnight.accent });
+          localStorage.setItem(KEY, JSON.stringify(saved));
+        }
+        return clean(saved);
+      }
+    } catch (e) {}
     return clean(DEFAULT);
   }
 

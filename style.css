@@ -1155,13 +1155,13 @@ input:focus, textarea:focus, select:focus {
 
 /* ===== W.F 66: black and silver dashboard look ===== */
 :root {
-  --bg: #050506;
-  --card: #111215;
-  --card-2: #17191d;
-  --line: #22252b;
-  --silver-hi: #e9ecf0;
-  --silver-lo: #9aa1ac;
-  --steel: #6d7480;
+  --bg: #071226;
+  --card: #0e1d38;
+  --card-2: #172a4a;
+  --line: #243a5e;
+  --silver-hi: #eaf1ff;
+  --silver-lo: #9db4d8;
+  --steel: #56709c;
   --radius: 22px;
 }
 
@@ -1518,3 +1518,13 @@ a { color: var(--accent); }
 .site-header { position: sticky; top: 0; z-index: 50; background: var(--bg-a); }
 /* W.F 96: no blur on the banner (it left a blurred box on some phones) */
 .site-header { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; transform: none; }
+
+/* ===== W.F 103: blue base. Old fixed black panels now follow the theme (Midnight Blue by default) ===== */
+.site-header, .auth-tabs, .tool-tabs { background: var(--bg-a); }
+input, textarea, select { background: var(--bg); border-color: var(--line); color: var(--text); }
+.generator-panel, .client-panel, .page, .client-card, .result-panel, .auth-card { background: var(--card); border-color: var(--line); }
+.result-section, .faq, #clientCustomTitleWrap { background: var(--soft); border-color: var(--line); }
+.menu-panel { background: var(--card); border-color: var(--line); }
+.menu-list button:hover, .menu-list a:hover, .toast, .secondary-btn { background: var(--card-2); }
+.announce-bar { background: var(--tint); }
+.tool-tab.active { background: linear-gradient(135deg, var(--accent-hi), var(--accent-lo)); color: var(--on-accent); }
