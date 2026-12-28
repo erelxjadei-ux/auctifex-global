@@ -1528,3 +1528,6 @@ input, textarea, select { background: var(--bg); border-color: var(--line); colo
 .menu-list button:hover, .menu-list a:hover, .toast, .secondary-btn { background: var(--card-2); }
 .announce-bar { background: var(--tint); }
 .tool-tab.active { background: linear-gradient(135deg, var(--accent-hi), var(--accent-lo)); color: var(--on-accent); }
+
+/* ===== W.F 106: the menu opens above the top banner (its heading and close button were hidden behind it) ===== */
+.menu-overlay { z-index: 200; }
