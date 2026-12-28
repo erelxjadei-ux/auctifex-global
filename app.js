@@ -137,7 +137,7 @@ function setAuthMode(mode) {
     : "Welcome back";
 
   $("authDescription").textContent = signup
-    ? "Create an account and receive 10 free credits."
+    ? "Create an account and receive 10 free credits and 5 free tries of each writing tool."
     : "Log in to continue to your workspace.";
 
   authSubmit.textContent = signup ? "Create account" : "Log in";
