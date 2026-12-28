@@ -10,9 +10,9 @@ type Currency = "NGN" | "USD";
 const PRODUCTS: Record<string, { credits: number } & Record<Currency, number>> = {
   pack100: { credits: 100, NGN: 4200, USD: 3 },
   social: { credits: 150, NGN: 5600, USD: 4 },
-  bio: { credits: 150, NGN: 5600, USD: 4 },
+  bio: { credits: 150, NGN: 4000, USD: 2.85 },
   proposal: { credits: 150, NGN: 5600, USD: 4 },
-  clients: { credits: 0, NGN: 5600, USD: 4 },
+  clients: { credits: 0, NGN: 3000, USD: 2.15 },
   all: { credits: 500, NGN: 16800, USD: 12 },
 };
 
