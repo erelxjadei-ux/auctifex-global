@@ -281,16 +281,17 @@ const hasClientPro = () =>
   Boolean(currentProfile?.is_pro || proBucket("clients") || proBucket("all"));
 const PLAN_NAMES = {
   all: "All-tools Pro", social: "Social Media Pro", bio: "Bio Optimizer Pro",
-  proposal: "Proposal Writer Pro", clients: "Client Tracker Pro"
+  proposal: "Proposal Writer Pro", clients: "Client Tracker Pro", clips: "Clips Pro"
 };
 
-// The five credit balances. Client Tracker Pro has no credits.
+// The credit balances. Client Tracker Pro has no credits.
 function creditBalances() {
   return [
     ["", "Bought and free credits", null],
     ["Social", "Social Media Pro", "social"],
     ["Bio", "Bio Optimizer Pro", "bio"],
     ["Proposal", "Proposal Writer Pro", "proposal"],
+    ["Clips", "Clips Pro", "clips"],
     ["All", "All-tools Pro", "all"]
   ].map(([short, label, key]) => {
     const bucket = key && proBucket(key);
@@ -555,8 +556,8 @@ document.querySelectorAll(".buy-option").forEach(button => {
 
 // Prices shown here. The server has its own copy and decides what is charged.
 const PRICES = {
-  NGN: { sign: "₦", pack100: 4200, social: 5600, bio: 4000, proposal: 5600, clients: 3000, all: 16800, credit: 42, min: 20 },
-  USD: { sign: "$", pack100: 3, social: 4, bio: 2.85, proposal: 4, clients: 2.15, all: 12, credit: 0.03, min: 50 }
+  NGN: { sign: "₦", pack100: 4200, pack500: 18900, pack1000: 33600, social: 5600, bio: 4000, proposal: 5600, clients: 3000, clips: 7000, all: 14500, credit: 42, min: 20 },
+  USD: { sign: "$", pack100: 3, pack500: 13.5, pack1000: 24, social: 4, bio: 2.85, proposal: 4, clients: 2.15, clips: 5, all: 10.35, credit: 0.03, min: 50 }
 };
 
 // Prices set in the admin area. The built-in numbers above stay as the fallback.

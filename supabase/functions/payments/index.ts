@@ -9,11 +9,14 @@ const APP_URL = "https://erelxjadei-ux.github.io/auctifex-global/";
 type Currency = "NGN" | "USD";
 const PRODUCTS: Record<string, { credits: number } & Record<Currency, number>> = {
   pack100: { credits: 100, NGN: 4200, USD: 3 },
+  pack500: { credits: 500, NGN: 18900, USD: 13.5 },
+  pack1000: { credits: 1000, NGN: 33600, USD: 24 },
   social: { credits: 150, NGN: 5600, USD: 4 },
   bio: { credits: 150, NGN: 4000, USD: 2.85 },
   proposal: { credits: 150, NGN: 5600, USD: 4 },
   clients: { credits: 0, NGN: 3000, USD: 2.15 },
-  all: { credits: 500, NGN: 16800, USD: 12 },
+  clips: { credits: 200, NGN: 7000, USD: 5 },
+  all: { credits: 500, NGN: 14500, USD: 10.35 },
 };
 
 // "custom" lets the buyer choose how many credits; the price per credit is set here
