@@ -47,6 +47,23 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(true); // keeps the user logged in
         web.setWebChromeClient(new WebChromeClient() { // shows confirm() boxes and lets the page pick a file (phone video upload)
             @Override
+            public void onPermissionRequest(final android.webkit.PermissionRequest request) {
+                // Only our own site may use the microphone (voiceover for photo clips)
+                if (!onOurSite) { request.deny(); return; }
+                runOnUiThread(() -> {
+                    boolean wantsMic = false;
+                    for (String r : request.getResources()) if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) wantsMic = true;
+                    if (!wantsMic) { request.deny(); return; }
+                    if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[] {android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    } else {
+                        pendingMic = request;
+                        requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 3);
+                    }
+                });
+            }
+
+            @Override
             public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (!onOurSite) { callback.onReceiveValue(null); return true; }
                 if (chooser != null) chooser.onReceiveValue(null);
@@ -136,6 +153,73 @@ public class MainActivity extends Activity {
             }
         }
 
+        // Big files (videos) arrive in small pieces so the phone never holds the whole video in memory
+        @JavascriptInterface
+        public boolean beginSave(String name, String mime) {
+            if (!onOurSite) return false;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                tell("Saving files needs Android 10 or newer.");
+                return false;
+            }
+            try {
+                closeSave(true);
+                boolean video = mime != null && mime.startsWith("video/");
+                ContentValues values = new ContentValues();
+                String clean = name.replaceAll("[/\\\\:*?\"<>|]", " ");
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, clean);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, video ? Environment.DIRECTORY_MOVIES + "/AUCTIFEX" : Environment.DIRECTORY_DOWNLOADS);
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                saveIsVideo = video;
+                saveMime = mime;
+                saveName = clean;
+                saveUri = getContentResolver().insert(video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                saveOut = getContentResolver().openOutputStream(saveUri);
+                return true;
+            } catch (Exception error) {
+                closeSave(true);
+                tell("Could not save the file.");
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean saveChunk(String base64) {
+            if (!onOurSite || saveOut == null) return false;
+            try {
+                saveOut.write(Base64.decode(base64, Base64.DEFAULT));
+                return true;
+            } catch (Exception error) {
+                closeSave(true);
+                tell("Could not save the file.");
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void finishSave(boolean share) {
+            if (!onOurSite || saveOut == null) return;
+            Uri file = saveUri;
+            String mime = saveMime, name = saveName;
+            boolean video = saveIsVideo;
+            closeSave(false);
+            saveUri = null;
+            try {
+                if (!share) {
+                    tell(video ? "Saved to your Gallery, in the AUCTIFEX album." : "Saved to your Downloads folder.");
+                    return;
+                }
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(mime);
+                send.putExtra(Intent.EXTRA_STREAM, file);
+                send.setClipData(ClipData.newRawUri(name, file));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(send, "Share with"));
+            } catch (Exception error) {
+                tell("Saved, but sharing could not open.");
+            }
+        }
+
         @JavascriptInterface
         public void setReminders(String json) {
             if (!onOurSite || json == null || json.length() > 200000) return;
@@ -172,6 +256,43 @@ public class MainActivity extends Activity {
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_TEXT, text);
             startActivity(Intent.createChooser(send, "Share with"));
+        }
+    }
+
+    private OutputStream saveOut;
+    private Uri saveUri;
+    private String saveMime, saveName;
+    private boolean saveIsVideo;
+    private android.webkit.PermissionRequest pendingMic;
+
+    // Finishes (or throws away) the file being saved in pieces
+    private void closeSave(boolean discard) {
+        try { if (saveOut != null) saveOut.close(); } catch (Exception ignored) { }
+        saveOut = null;
+        if (saveUri == null) return;
+        try {
+            if (discard) {
+                getContentResolver().delete(saveUri, null, null);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(saveUri, done, null, null);
+            }
+        } catch (Exception ignored) { }
+        if (discard) saveUri = null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == 3 && pendingMic != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                pendingMic.grant(new String[] {android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            } else {
+                pendingMic.deny();
+                tell("Microphone not allowed. Allow it in your phone settings to record a voiceover.");
+            }
+            pendingMic = null;
         }
     }
 

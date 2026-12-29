@@ -8,7 +8,8 @@ const LIBRARIES = {
 const MIME = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  mp4: "video/mp4"
 };
 
 function loadLibrary(name) {
@@ -144,7 +145,18 @@ function download(name, blob) {
 
 // Returns a short note for the user
 async function deliver(name, extension, blob, share) {
+  if (window.AndroidFiles && window.AndroidFiles.beginSave) {
+    // Newer app: send the file in small pieces (videos can be large)
+    if (!window.AndroidFiles.beginSave(name, MIME[extension])) return "";
+    const piece = 384 * 1024;
+    for (let at = 0; at < blob.size; at += piece) {
+      if (!window.AndroidFiles.saveChunk(await toBase64(blob.slice(at, at + piece)))) return "";
+    }
+    window.AndroidFiles.finishSave(share);
+    return "";
+  }
   if (window.AndroidFiles) {
+    if (extension === "mp4") throw new Error("Please install the latest AUCTIFEX app to save videos.");
     window.AndroidFiles.saveFile(name, MIME[extension], await toBase64(blob), share);
     return "";
   }

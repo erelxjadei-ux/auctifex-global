@@ -1541,3 +1541,20 @@ input, textarea, select { background: var(--bg); border-color: var(--line); colo
 .welcome-list { display: grid; gap: 10px; }
 .welcome-list p { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-xs, 12px); background: var(--card); color: var(--muted); }
 .welcome-list strong { color: var(--text); }
+
+/* Clips: choose video or photo, photo clip builder */
+.clip-choose { display: grid; gap: 12px; }
+.clip-choice { display: grid; gap: 6px; text-align: left; padding: 18px; border-radius: var(--radius, 22px); border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; }
+.clip-choice b { color: var(--accent); font-size: 1.1em; }
+.clip-choice span { color: var(--muted); }
+.pc-items { display: grid; gap: 10px; }
+.pc-item { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 8px; border-radius: var(--r-sm, 14px); border: 1px solid var(--line); background: var(--card-2); }
+.pc-item img, .pc-item video { width: 84px; height: 84px; object-fit: cover; border-radius: var(--r-xs, 10px); background: var(--bg); }
+.pc-item-body { display: grid; gap: 6px; min-width: 0; }
+.pc-btns { display: flex; gap: 6px; }
+.pc-btns button { padding: 6px 12px; }
+.pc-list { max-height: 320px; overflow-y: auto; }
+.pc-opt { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
+.pc-opt input { margin-top: 4px; flex: none; }
+.pc-opt span { display: grid; gap: 2px; }
+.pc-opt small { color: var(--muted); }

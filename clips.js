@@ -432,6 +432,30 @@ window.Clips = (function () {
     editBody(card); updateKicker(card);
   }
 
+  // Fetch directly: the helper turns video replies into text, which breaks the file
+  async function fetchClip(jobId) {
+    var sess = await supabaseClient.auth.getSession();
+    var token = sess.data && sess.data.session && sess.data.session.access_token;
+    if (!token) throw new Error("Please log in again.");
+    var r = await fetch(SUPABASE_URL + "/functions/v1/clever-action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: SUPABASE_PUBLISHABLE_KEY },
+      body: JSON.stringify({ action: "file", jobId: jobId })
+    });
+    if (!r.ok) {
+      var d = await r.json().catch(function () { return null; });
+      throw new Error((d && d.error) || "Could not get the clip (" + r.status + ").");
+    }
+    return await r.blob();
+  }
+
+  // Save or share a finished clip. In the app this goes to the Gallery; in a browser it downloads.
+  async function deliverClip(blob, name, share) {
+    if (typeof deliver === "function") return await deliver(name, "mp4", blob, share);
+    var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    return "Downloaded.";
+  }
+
   async function make(card) {
     var m = isReel() ? { parts: state.reels[+card.dataset.i].parts } : state.moments[+card.dataset.i], msg = card.querySelector("p.message"), btn = card.querySelector(".clip-make");
     var aid = isReel() ? (state.reels[+card.dataset.i].aid || state.analysisId) : (m.aid || state.analysisId);
@@ -441,23 +465,10 @@ window.Clips = (function () {
         logo: state.brand.logo && card.querySelector(".clip-logo").checked, music: state.brand.music && card.querySelector(".clip-music").checked,
         logoPos: state.brand.pos, logoSize: state.brand.size, musicVol: state.brand.vol });
       await track(started.jobId, msg, "Starting");
-      // Fetch directly: the helper turns video replies into text, which breaks the file
-      var sess = await supabaseClient.auth.getSession();
-      var token = sess.data && sess.data.session && sess.data.session.access_token;
-      if (!token) throw new Error("Please log in again.");
-      var r = await fetch(SUPABASE_URL + "/functions/v1/clever-action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token, apikey: SUPABASE_PUBLISHABLE_KEY },
-        body: JSON.stringify({ action: "file", jobId: started.jobId })
-      });
-      if (!r.ok) {
-        var d = await r.json().catch(function () { return null; });
-        throw new Error((d && d.error) || "Could not get the clip (" + r.status + ").");
-      }
-      var res = { data: await r.blob() };
+      var res = { data: await fetchClip(started.jobId) };
       var href = URL.createObjectURL(res.data), name = "auctifex-clip-" + (+card.dataset.i + 1) + ".mp4";
             card.querySelector(".clip-out").innerHTML = '<video controls playsinline preload="auto" src="' + href + '#t=0.3"></video>' +
-        '<div class="th-actions"><a class="primary-btn th-btn" download="' + name + '" href="' + href + '">Download clip</a>' +
+        '<div class="th-actions"><button type="button" class="primary-btn th-btn clip-download">Download clip</button>' +
         '<button type="button" class="secondary-btn clip-share">Share to an app</button>' +
         '<button type="button" class="secondary-btn clip-schedule">Schedule a post</button></div>';
       card._blob = res.data; card._name = name;
@@ -476,15 +487,16 @@ window.Clips = (function () {
   async function share(card) {
     var msg = card.querySelector("p.message");
     try {
-      var file = new File([card._blob], card._name, { type: "video/mp4" });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: info(card).title, text: captionText(info(card)) });
-      } else {
-        showMessage(msg, "Your browser can't share files directly. Use Download clip, then post it from your gallery.");
-      }
-    } catch (e) {
-      if (e && e.name !== "AbortError") showMessage(msg, "Could not open sharing. Use Download clip instead.");
-    }
+      var note = await deliverClip(card._blob, card._name, true);
+      if (note) showMessage(msg, note, "success");
+    } catch (e) { showMessage(msg, e.message || "Could not open sharing. Use Download clip instead."); }
+  }
+  async function download(card) {
+    var msg = card.querySelector("p.message");
+    try {
+      var note = await deliverClip(card._blob, card._name, false);
+      if (note) showMessage(msg, note, "success");
+    } catch (e) { showMessage(msg, e.message || "Could not save the clip."); }
   }
 
   // Fills the Scheduled posts form so the caption is ready; the clip itself is downloaded to post
@@ -496,11 +508,38 @@ window.Clips = (function () {
     toast("Caption added. Pick a time, and download your clip to post it.");
   }
 
+  function helpers() {
+    return { call: call, track: track, putFile: putFile, uploadVideo: uploadFile, fetchClip: fetchClip, deliverClip: deliverClip, makeBar: makeBar, esc: esc, brand: function () { return state.brand; }, safeName: safeName };
+  }
+
   function mount() {
-    var box = $("clipsStudio");
-    if (box && box.dataset.ready) { brandFromUser(); paintBrand(); return; }
-    if (!box) return;
-    box.dataset.ready = "1";
+    var outer = $("clipsStudio");
+    if (outer && outer.dataset.ready) { brandFromUser(); paintBrand(); if (window.PhotoClips) PhotoClips.refresh(); return; }
+    if (!outer) return;
+    outer.dataset.ready = "1";
+    outer.innerHTML =
+      '<div id="clipsChoose" class="clip-choose">' +
+      '<button type="button" class="clip-choice" data-go="video"><b>Video clips</b><span>Paste or upload a long video. AUCTIFEX finds the best moments and cuts them into short clips.</span></button>' +
+      '<button type="button" class="clip-choice" data-go="photo"><b>Photo clips</b><span>Turn your photos into a short video with effects, captions and music.</span></button></div>' +
+      '<div id="clipsVideoBox" class="hidden"><button type="button" class="text-link clip-back">← Clips</button><div id="clipsVideoInner"></div></div>' +
+      '<div id="clipsPhotoBox" class="hidden"><button type="button" class="text-link clip-back">← Clips</button><div id="clipsPhotoInner"></div></div>' +
+      '<div id="clipsShared" class="hidden"></div>';
+    var box = $("clipsVideoInner");
+    var brandHtml =
+      '<details class="clip-edit" id="clipsBrand"><summary>Your logo and music (optional)</summary><div class="clip-edit-body">' +
+      '<label for="clipsLogoFile">Logo (png, jpg or webp, up to 3 MB)</label><input id="clipsLogoFile" type="file" accept="image/*">' +
+      '<label for="clipsLogoLink">Or paste a link to your logo</label><input id="clipsLogoLink" type="url" placeholder="https://… (Drive, Dropbox or direct link)" autocomplete="off">' +
+      '<div class="th-actions"><button type="button" id="clipsLogoLinkSave" class="secondary-btn">Save logo from link</button></div>' +
+      '<p id="clipsLogoStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsLogoRemove" class="secondary-btn hidden">Remove logo</button></div>' +
+      '<label for="clipsLogoPos">Logo corner</label><select id="clipsLogoPos"><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select>' +
+      '<label for="clipsLogoSize">Logo size</label><select id="clipsLogoSize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select>' +
+      '<label for="clipsMusicFile">Music (mp3, m4a, wav, aac or ogg, up to 25 MB)</label><input id="clipsMusicFile" type="file" accept="audio/*">' +
+      '<label for="clipsMusicLink">Or paste a link to your music</label><input id="clipsMusicLink" type="url" placeholder="https://… (Drive, Dropbox or direct link)" autocomplete="off">' +
+      '<div class="th-actions"><button type="button" id="clipsMusicLinkSave" class="secondary-btn">Save music from link</button></div>' +
+      '<p id="clipsMusicStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsMusicRemove" class="secondary-btn hidden">Remove music</button></div>' +
+      '<label for="clipsMusicVol">Music volume</label><select id="clipsMusicVol"><option value="low">Quiet, under the voice</option><option value="medium">Medium</option><option value="high">Loud</option></select>' +
+      '<p class="welcome-description">Only use music you own or have permission to use. Songs you do not own can get your post muted or removed by TikTok, Instagram and YouTube.</p>' +
+      '</div></details>' ;
     box.innerHTML =
       '<label>Where is your video?</label>' +
       '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsSrc" value="link" checked hidden>Paste a link</label><label class="th-size"><input type="radio" name="clipsSrc" value="file" hidden>Upload from phone</label></div>' +
@@ -517,23 +556,24 @@ window.Clips = (function () {
       '<select id="clipsLength"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option></select>' +
       '<label class="th-check"><input id="clipsOwns" type="checkbox"> I own this video or have permission to use it</label>' +
       '<div id="clipsCountBox" class="hidden"><label for="clipsCount">How many clips?</label><select id="clipsCount"><option value="1">1 clip</option><option value="2">2 clips</option><option value="3" selected>3 clips</option></select></div>' +
-      '<details class="clip-edit" id="clipsBrand"><summary>Your logo and music (optional)</summary><div class="clip-edit-body">' +
-      '<label for="clipsLogoFile">Logo (png, jpg or webp, up to 3 MB)</label><input id="clipsLogoFile" type="file" accept="image/*">' +
-      '<label for="clipsLogoLink">Or paste a link to your logo</label><input id="clipsLogoLink" type="url" placeholder="https://… (Drive, Dropbox or direct link)" autocomplete="off">' +
-      '<div class="th-actions"><button type="button" id="clipsLogoLinkSave" class="secondary-btn">Save logo from link</button></div>' +
-      '<p id="clipsLogoStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsLogoRemove" class="secondary-btn hidden">Remove logo</button></div>' +
-      '<label for="clipsLogoPos">Logo corner</label><select id="clipsLogoPos"><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select>' +
-      '<label for="clipsLogoSize">Logo size</label><select id="clipsLogoSize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select>' +
-      '<label for="clipsMusicFile">Music (mp3, m4a, wav, aac or ogg, up to 25 MB)</label><input id="clipsMusicFile" type="file" accept="audio/*">' +
-      '<label for="clipsMusicLink">Or paste a link to your music</label><input id="clipsMusicLink" type="url" placeholder="https://… (Drive, Dropbox or direct link)" autocomplete="off">' +
-      '<div class="th-actions"><button type="button" id="clipsMusicLinkSave" class="secondary-btn">Save music from link</button></div>' +
-      '<p id="clipsMusicStatus" class="welcome-description"></p><div class="th-actions"><button type="button" id="clipsMusicRemove" class="secondary-btn hidden">Remove music</button></div>' +
-      '<label for="clipsMusicVol">Music volume</label><select id="clipsMusicVol"><option value="low">Quiet, under the voice</option><option value="medium">Medium</option><option value="high">Loud</option></select>' +
-      '<p class="welcome-description">Only use music you own or have permission to use. Songs you do not own can get your post muted or removed by TikTok, Instagram and YouTube.</p>' +
-      '</div></details>' +
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
       '<p id="clipsMessage" class="message" aria-live="polite"></p><div id="clipsSections" class="hidden"></div><div id="clipsResults"></div>' +
       '<div id="clipsMoreBox" class="hidden"><button id="clipsMore" class="secondary-btn" type="button">Find 3 more clips</button><p id="clipsMoreNote" class="welcome-description"></p></div>';
+    $("clipsShared").innerHTML = brandHtml;
+    function show(which) {
+      $("clipsChoose").classList.toggle("hidden", !!which);
+      $("clipsVideoBox").classList.toggle("hidden", which !== "video");
+      $("clipsPhotoBox").classList.toggle("hidden", which !== "photo");
+      $("clipsShared").classList.toggle("hidden", !which);
+      if (which === "photo" && window.PhotoClips) PhotoClips.open();
+      window.scrollTo(0, 0);
+    }
+    outer.addEventListener("click", function (e) {
+      var go = e.target.closest(".clip-choice");
+      if (go) show(go.dataset.go);
+      else if (e.target.closest(".clip-back")) show("");
+    });
+    if (window.PhotoClips) PhotoClips.mount($("clipsPhotoInner"), helpers());
     $("clipsFind").addEventListener("click", find);
     $("clipsMore").addEventListener("click", findMore);
     $("clipsSections").addEventListener("click", function (e) { if (e.target.closest(".clip-sec-go")) useSections(); else if (e.target.closest(".clip-own-go")) useOwn(); });
@@ -581,6 +621,7 @@ window.Clips = (function () {
       if (del) { partsOf(card)[+del.dataset.p].lines.splice(+del.dataset.l, 1); editBody(card); }
       if (e.target.closest(".clip-make")) make(card);
       if (e.target.closest(".clip-share")) share(card);
+      if (e.target.closest(".clip-download")) download(card);
       if (e.target.closest(".clip-schedule")) schedule(card);
       var cp = e.target.closest(".clip-copy");
       if (cp) copyText(cp.dataset.text).then(function (ok) { toast(ok ? "Copied" : "Could not copy"); });

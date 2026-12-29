@@ -1,0 +1,470 @@
+// AUCTIFEX Photo clips (W.F 110 to 113): turn photos (and short videos) into a styled clip.
+// Uses helpers from clips.js and globals from app.js: $, showMessage, toast, go, currentBusiness, currentUser.
+window.PhotoClips = (function () {
+  var MAX_ITEMS = 20, MAX_SECONDS = 65, CLOSING = 3.5, SHRINK = 1280;
+  var M = window.FXMENU || { looks: [], transitions: [], motions: [], captionStyles: [], captionPos: [], sizes: [] };
+  var H = null, root = null;
+  var st = { items: [], seq: 0, ai: null, voice: null, rec: null, busy: false, results: [] };
+
+  // One-tap starting points. They only set the menus; the AI plan can still adjust them.
+  var TEMPLATES = {
+    promo: { name: "Product promo", look: "bright", strength: "normal", transition: "slideleft", motion: "zoomin", captionStyle: "loud", captionPos: "bottom", seconds: 2.5, desc: "A product promo. Show the product, its best features and a clear call to buy.", closing: "Order today" },
+    beforeafter: { name: "Before and after", look: "vivid", strength: "normal", transition: "wipe", motion: "zoomin", captionStyle: "boxed", captionPos: "bottom", seconds: 3, desc: "A before and after transformation. The first photos are before, the last are after.", closing: "Book yours today" },
+    event: { name: "Event or birthday", look: "vivid", strength: "normal", transition: "mix", motion: "auto", captionStyle: "bold", captionPos: "bottom", seconds: 2.5, desc: "A fun, happy event or birthday highlight with energy.", closing: "Thank you for celebrating" },
+    testimonial: { name: "Testimonial", look: "matte", strength: "light", transition: "fade", motion: "zoomout", captionStyle: "clean", captionPos: "bottom", seconds: 4, desc: "A customer testimonial. Warm, trustworthy and calm.", closing: "Join our happy customers" },
+    announce: { name: "Announcement", look: "cinematic", strength: "normal", transition: "fadeblack", motion: "pulse", captionStyle: "loud", captionPos: "middle", seconds: 3, desc: "An important announcement. Bold and clear.", closing: "Stay tuned" },
+    wedding: { name: "Wedding or romantic", look: "dream", strength: "normal", transition: "dissolve", motion: "drift", captionStyle: "elegant", captionPos: "bottom", seconds: 4, desc: "A romantic wedding or love story. Soft and emotional.", closing: "Forever starts here" },
+    fashion: { name: "Fashion lookbook", look: "moody", strength: "normal", transition: "slideup", motion: "handheld", captionStyle: "clean", captionPos: "top", seconds: 2.5, desc: "A stylish fashion lookbook. Confident and modern.", closing: "Shop the look" },
+    food: { name: "Food", look: "golden", strength: "normal", transition: "circleopen", motion: "zoomin", captionStyle: "boxed", captionPos: "bottom", seconds: 3, desc: "Delicious food that makes people hungry. Warm and fresh.", closing: "Order now" }
+  };
+
+  function esc(s) { return H.esc(s); }
+  function $r(sel) { return root.querySelector(sel); }
+  function msg() { return $r(".pc-message"); }
+  function say(text, type) { showMessage(msg(), text, type || "error"); }
+  function byId(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return list[0]; }
+
+  // A list of choices with a one-line description under each name
+  function picker(name, title, list, current) {
+    var cur = byId(list, current);
+    return '<details class="clip-edit pc-pick" data-pick="' + name + '"><summary>' + esc(title) + ': <b class="pc-cur">' + esc(cur.name) + '</b></summary><div class="clip-edit-body pc-list">' +
+      list.map(function (x) {
+        return '<label class="pc-opt"><input type="radio" name="pc_' + name + '" value="' + x.id + '"' + (x.id === current ? " checked" : "") + '><span><b>' + esc(x.name) + '</b><small>' + esc(x.desc) + '</small></span></label>';
+      }).join("") + '</div></details>';
+  }
+  function val(name) { var r = $r('input[name="pc_' + name + '"]:checked'); return r ? r.value : ""; }
+  function setPick(name, id) {
+    var r = $r('input[name="pc_' + name + '"][value="' + id + '"]');
+    if (!r) return;
+    r.checked = true;
+    var list = { look: M.looks, transition: M.transitions, motion: M.motions, cstyle: M.captionStyles }[name];
+    $r('[data-pick="' + name + '"] .pc-cur').textContent = byId(list, id).name;
+  }
+
+  function mount(box, helpers) {
+    H = helpers; root = box;
+    var biz = (typeof currentBusiness !== "undefined" && currentBusiness) || {};
+    root.innerHTML =
+      '<p class="welcome-description">Pick up to 20 photos. AUCTIFEX shrinks them on your phone, then makes a short video with effects, captions and music.</p>' +
+      '<div id="pcDraftBox" class="hidden"><button type="button" class="secondary-btn pc-draft">Continue my last draft</button></div>' +
+      '<label for="pcFiles">1. Your photos (and short videos)</label>' +
+      '<input id="pcFiles" type="file" accept="image/*,video/*" multiple>' +
+      '<div id="pcItems" class="pc-items"></div>' +
+      '<label for="pcTemplate">2. Start from an idea (optional)</label>' +
+      '<select id="pcTemplate"><option value="">No template</option>' + Object.keys(TEMPLATES).map(function (k) { return '<option value="' + k + '">' + esc(TEMPLATES[k].name) + '</option>'; }).join("") + '</select>' +
+      '<label for="pcDesc">Describe the clip you want (optional)</label>' +
+      '<textarea id="pcDesc" rows="3" maxlength="600" placeholder="Example: A calm, warm video for my bakery showing our fresh bread, ending with an order call."></textarea>' +
+      '<div class="th-actions"><button type="button" id="pcAI" class="secondary-btn">Let AI plan it · +1 credit</button></div>' +
+      '<p id="pcAINote" class="welcome-description">AI looks at your photos and your description, puts them in order, writes short captions and picks a style. You can change anything. It only uses the styles in the menus below.</p>' +
+      '<label>3. Style</label>' +
+      picker("look", "Look", M.looks, "bright") +
+      '<label for="pcStrength">Look strength</label><select id="pcStrength"><option value="light">Light</option><option value="normal" selected>Normal</option><option value="strong">Strong</option></select>' +
+      picker("transition", "Transition", M.transitions, "fade") +
+      picker("motion", "Photo motion", M.motions, "zoomin") +
+      '<label for="pcSeconds">Seconds on each photo</label><input id="pcSeconds" type="number" min="1.5" max="8" step="0.5" value="3">' +
+      '<label>Photo fit</label><div class="th-sizes"><label class="th-size on"><input type="radio" name="pc_fit" value="fill" checked hidden>Fill the screen</label><label class="th-size"><input type="radio" name="pc_fit" value="fit" hidden>Show whole photo</label></div>' +
+      '<label>4. Text</label>' +
+      '<input id="pcTitle" type="text" maxlength="70" placeholder="Opening title (optional)" autocomplete="off">' +
+      picker("cstyle", "Caption style", M.captionStyles, "bold") +
+      '<label for="pcCapPos">Caption position</label><select id="pcCapPos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select>' +
+      '<label class="th-check"><input id="pcClosing" type="checkbox" checked> Add a closing card (about 3.5 seconds)</label>' +
+      '<div id="pcClosingBox"><input id="pcCName" type="text" maxlength="60" placeholder="Business name" value="' + esc(biz.name || "") + '" autocomplete="off">' +
+      '<input id="pcCLine" type="text" maxlength="80" placeholder="Call to action, e.g. Order today" autocomplete="off">' +
+      '<input id="pcCContact" type="text" maxlength="80" placeholder="Phone, website or handle" value="' + esc(String(biz.contact || "").split("\n")[0].slice(0, 80)) + '" autocomplete="off"></div>' +
+      '<label>5. Sound and logo</label>' +
+      '<label class="th-check pc-brand-music hidden"><input id="pcMusic" type="checkbox" checked> Add my saved music</label>' +
+      '<label class="th-check pc-brand-logo hidden"><input id="pcLogo" type="checkbox" checked> Add my saved logo</label>' +
+      '<p class="welcome-description pc-brand-none hidden">Save a logo or music under "Your logo and music" further down.</p>' +
+      '<details class="clip-edit"><summary>Record a voiceover (optional)</summary><div class="clip-edit-body">' +
+      '<div class="th-actions"><button type="button" id="pcRec" class="secondary-btn">Start recording</button><button type="button" id="pcRecClear" class="secondary-btn hidden">Remove recording</button></div>' +
+      '<p id="pcRecStatus" class="welcome-description">Up to 60 seconds. Your music will play quietly under your voice.</p>' +
+      '<audio id="pcRecAudio" controls class="hidden"></audio>' +
+      '<div class="th-actions"><button type="button" id="pcMatch" class="secondary-btn hidden">Match photos to my voice</button></div></div></details>' +
+      '<label>6. Size</label>' +
+      '<label class="th-check"><input class="pc-size" type="checkbox" value="vertical" checked> Vertical 9:16 (TikTok, Reels, Status)</label>' +
+      '<label class="th-check"><input class="pc-size" type="checkbox" value="square"> Square 1:1 (Instagram, Facebook)</label>' +
+      '<label class="th-check"><input class="pc-size" type="checkbox" value="wide"> Wide 16:9 (YouTube)</label>' +
+      '<label class="th-check"><input id="pcOwns" type="checkbox"> I own these photos or have permission to use them</label>' +
+      '<button id="pcMake" class="primary-btn" type="button">Make my clip</button>' +
+      '<p id="pcCost" class="welcome-description"></p>' +
+      '<p class="message pc-message" aria-live="polite"></p>' +
+      '<div id="pcResults"></div>';
+    wire();
+    refresh();
+    updateAll();
+  }
+
+  function wire() {
+    $r("#pcFiles").addEventListener("change", addFiles);
+    $r("#pcItems").addEventListener("click", itemClick);
+    $r("#pcItems").addEventListener("input", function (e) {
+      var inp = e.target.closest(".pc-cap");
+      if (inp) { var it = find(+inp.dataset.id); if (it) it.caption = inp.value; }
+    });
+    root.addEventListener("change", function (e) {
+      var r = e.target;
+      if (r.name && r.name.indexOf("pc_") === 0) {
+        var n = r.name.slice(3);
+        if (n === "fit") root.querySelectorAll('input[name="pc_fit"]').forEach(function (x) { x.parentNode.classList.toggle("on", x.checked); });
+        else { var list = { look: M.looks, transition: M.transitions, motion: M.motions, cstyle: M.captionStyles }[n]; if (list) { var c = $r('[data-pick="' + n + '"] .pc-cur'); if (c) c.textContent = byId(list, r.value).name; } }
+      }
+      if (r.id === "pcClosing") $r("#pcClosingBox").classList.toggle("hidden", !r.checked);
+      updateAll();
+    });
+    $r("#pcSeconds").addEventListener("input", updateAll);
+    $r("#pcTemplate").addEventListener("change", function () { applyTemplate($r("#pcTemplate").value); });
+    $r("#pcAI").addEventListener("click", askAI);
+    $r("#pcMake").addEventListener("click", makeAll);
+    $r("#pcRec").addEventListener("click", toggleRec);
+    $r("#pcRecClear").addEventListener("click", clearVoice);
+    $r("#pcMatch").addEventListener("click", matchVoice);
+    $r("#pcResults").addEventListener("click", resultClick);
+    var d = $r(".pc-draft"); if (d) d.addEventListener("click", loadDraft);
+  }
+
+  // Called each time the Photo clips screen is opened
+  function open() { refresh(); }
+  function refresh() {
+    if (!root) return;
+    var b = H.brand();
+    root.querySelectorAll(".pc-brand-music").forEach(function (e) { e.classList.toggle("hidden", !b.music); });
+    root.querySelectorAll(".pc-brand-logo").forEach(function (e) { e.classList.toggle("hidden", !b.logo); });
+    $r(".pc-brand-none").classList.toggle("hidden", !!(b.logo || b.music));
+    $r("#pcDraftBox").classList.toggle("hidden", !draftInfo());
+  }
+
+  function applyTemplate(k) {
+    var t = TEMPLATES[k];
+    if (!t) return;
+    setPick("look", t.look); setPick("transition", t.transition); setPick("motion", t.motion); setPick("cstyle", t.captionStyle);
+    $r("#pcStrength").value = t.strength; $r("#pcCapPos").value = t.captionPos; $r("#pcSeconds").value = t.seconds;
+    $r("#pcDesc").value = t.desc; $r("#pcCLine").value = t.closing;
+    updateAll();
+    toast("Template applied. You can still change anything.");
+  }
+
+  // ---- Photos: shrink on the phone first so uploads are small and quick ----
+  function find(id) { for (var i = 0; i < st.items.length; i++) if (st.items[i].id === id) return st.items[i]; return null; }
+
+  async function shrink(file) {
+    var bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+    catch (e) {
+      bmp = await new Promise(function (ok, bad) {
+        var img = new Image(), u = URL.createObjectURL(file);
+        img.onload = function () { URL.revokeObjectURL(u); ok(img); };
+        img.onerror = function () { URL.revokeObjectURL(u); bad(new Error("This photo could not be opened.")); };
+        img.src = u;
+      });
+    }
+    var w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight, k = Math.min(1, SHRINK / Math.max(w, h));
+    var c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    var g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); // flat colour behind see-through png photos
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    return await new Promise(function (ok, bad) { c.toBlob(function (b) { b ? ok(b) : bad(new Error("This photo could not be prepared.")); }, "image/jpeg", 0.86); });
+  }
+
+  async function addFiles() {
+    var input = $r("#pcFiles"), files = Array.prototype.slice.call(input.files || []);
+    input.value = "";
+    if (!files.length) return;
+    if (st.items.length + files.length > MAX_ITEMS) { say("You can add up to " + MAX_ITEMS + " photos or videos. Remove some first."); files = files.slice(0, Math.max(0, MAX_ITEMS - st.items.length)); }
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i], isVideo = /^video\//.test(f.type);
+      try {
+        if (isVideo) {
+          if (f.size > 130 * 1024 * 1024) { say("A video can be at most 130 MB in a photo clip. Choose a shorter one."); continue; }
+          st.items.push({ id: ++st.seq, type: "video", file: f, preview: URL.createObjectURL(f), caption: "" });
+        } else {
+          say("Preparing photo " + (i + 1) + " of " + files.length + "…", "success");
+          var blob = await shrink(f);
+          st.items.push({ id: ++st.seq, type: "photo", blob: blob, preview: URL.createObjectURL(blob), caption: "" });
+        }
+      } catch (e) { say(e.message || "That file could not be added."); }
+    }
+    if (msg().textContent.indexOf("Preparing") === 0) say("");
+    st.ai = null; paintItems(); updateAll();
+  }
+
+  function paintItems() {
+    $r("#pcItems").innerHTML = st.items.map(function (it, i) {
+      return '<div class="pc-item" data-id="' + it.id + '">' +
+        (it.type === "video" ? '<video src="' + it.preview + '#t=0.3" muted playsinline preload="metadata"></video>' : '<img alt="Photo ' + (i + 1) + '" src="' + it.preview + '">') +
+        '<div class="pc-item-body"><b>' + (i + 1) + (it.type === "video" ? " · video" : "") + '</b>' +
+        '<input class="pc-cap" data-id="' + it.id + '" type="text" maxlength="90" placeholder="Caption (optional)" value="' + esc(it.caption || "") + '" autocomplete="off">' +
+        '<div class="pc-btns"><button type="button" class="secondary-btn pc-up" aria-label="Move up">↑</button><button type="button" class="secondary-btn pc-down" aria-label="Move down">↓</button><button type="button" class="secondary-btn pc-del" aria-label="Remove">✕</button></div></div></div>';
+    }).join("");
+  }
+  function itemClick(e) {
+    var row = e.target.closest(".pc-item");
+    if (!row) return;
+    var id = +row.dataset.id, i = st.items.indexOf(find(id));
+    if (e.target.closest(".pc-up") && i > 0) { var a = st.items[i - 1]; st.items[i - 1] = st.items[i]; st.items[i] = a; }
+    else if (e.target.closest(".pc-down") && i < st.items.length - 1) { var b = st.items[i + 1]; st.items[i + 1] = st.items[i]; st.items[i] = b; }
+    else if (e.target.closest(".pc-del")) { try { URL.revokeObjectURL(st.items[i].preview); } catch (x) {} st.items.splice(i, 1); st.ai = null; }
+    else return;
+    paintItems(); updateAll();
+  }
+
+  // ---- Costs and length ----
+  function sizes() { return Array.prototype.map.call(root.querySelectorAll(".pc-size:checked"), function (c) { return c.value; }); }
+  function total() {
+    var sec = Math.max(1.5, Math.min(8, parseFloat($r("#pcSeconds").value) || 3));
+    return st.items.length * sec + ($r("#pcClosing").checked ? CLOSING : 0);
+  }
+  function updateAll() {
+    var n = sizes().length, len = Math.round(total());
+    var t = st.items.length ? st.items.length + " item" + (st.items.length === 1 ? "" : "s") + " · about " + len + " seconds · " : "";
+    t += n + " credit" + (n === 1 ? "" : "s") + " (1 per size)";
+    if (len > MAX_SECONDS) t += ". Too long: a clip can be " + MAX_SECONDS + " seconds at most. Use fewer photos or fewer seconds each.";
+    $r("#pcCost").textContent = t;
+  }
+
+  // ---- Uploading ----
+  async function ensureUploaded() {
+    var need = st.items.filter(function (it) { return !it.key; });
+    var photos = need.filter(function (it) { return it.type === "photo"; });
+    if (photos.length) {
+      var d = await H.call({ action: "photo_upload", kinds: photos.map(function () { return "jpg"; }) });
+      var bar = H.makeBar(msg());
+      try {
+        for (var i = 0; i < photos.length; i++) {
+          bar.set(Math.round(i / photos.length * 100), "Uploading photo " + (i + 1) + " of " + photos.length);
+          await H.putFile(d.files[i].putUrl, photos[i].blob);
+          photos[i].key = d.files[i].key;
+        }
+      } finally { bar.remove(); }
+    }
+    for (var j = 0; j < need.length; j++) {
+      if (need[j].type === "video" && !need[j].key) need[j].key = await H.uploadVideo(need[j].file, msg());
+    }
+    saveDraft();
+  }
+  function itemsPayload() {
+    return st.items.map(function (it) { return { key: it.key, type: it.type, caption: it.caption || "", seconds: it.seconds || undefined }; });
+  }
+
+  // ---- AI plan ----
+  async function askAI() {
+    if (st.busy) return;
+    if (!requireLogin("Log in to use Photo clips.", "clips")) return;
+    if (!st.items.length) return say("Add your photos first.");
+    if (!$r("#pcOwns").checked) return say("Please tick the box to confirm you may use these photos.");
+    st.busy = true; $r("#pcAI").disabled = true; say("");
+    try {
+      await ensureUploaded();
+      var started = await H.call({ action: "story_start", owns: true, items: itemsPayload(), description: $r("#pcDesc").value, businessName: $r("#pcCName").value });
+      var done = await H.track(started.jobId, msg(), "Starting");
+      applyStory(done.story);
+      say("Plan ready. Check the captions and style, then tap Make my clip. (1 extra credit used)", "success");
+    } catch (e) { say(e.message || "The AI plan failed."); }
+    finally { st.busy = false; $r("#pcAI").disabled = false; }
+  }
+  function applyStory(s) {
+    if (!s) return;
+    var order = Array.isArray(s.order) ? s.order : [];
+    var old = st.items.slice();
+    if (order.length === old.length) {
+      var next = order.map(function (n) { return old[n - 1]; });
+      if (next.every(Boolean)) st.items = next;
+    }
+    (s.captions || []).forEach(function (c, i) { if (st.items[i]) st.items[i].caption = c || ""; });
+    if (s.look) setPick("look", s.look);
+    if (s.transition) setPick("transition", s.transition);
+    if (s.motion) setPick("motion", s.motion);
+    if (s.captionStyle) setPick("cstyle", s.captionStyle);
+    if (s.strength) $r("#pcStrength").value = s.strength;
+    if (s.secondsPerItem) $r("#pcSeconds").value = Math.max(1.5, Math.min(8, Number(s.secondsPerItem) || 3));
+    if (s.title != null) $r("#pcTitle").value = s.title || "";
+    if (s.closing && s.closing.line) $r("#pcCLine").value = s.closing.line;
+    st.ai = { summary: s.summary || "", tags: s.tags || [] };
+    paintItems(); updateAll();
+  }
+
+  // ---- Voiceover ----
+  async function toggleRec() {
+    var btn = $r("#pcRec");
+    if (st.rec) { st.rec.stop(); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) return say("Recording is not supported on this phone or browser.");
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      var chunks = [], rec = new MediaRecorder(stream), t0 = Date.now();
+      st.rec = rec;
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      var tick = setInterval(function () {
+        var s = Math.round((Date.now() - t0) / 1000);
+        $r("#pcRecStatus").textContent = "Recording… " + s + "s";
+        if (s >= 60) rec.stop();
+      }, 500);
+      rec.onstop = function () {
+        clearInterval(tick); stream.getTracks().forEach(function (t) { t.stop(); }); st.rec = null;
+        var secs = Math.max(1, (Date.now() - t0) / 1000), blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        btn.textContent = "Record again";
+        if (blob.size < 2000) { $r("#pcRecStatus").textContent = "Nothing was recorded. Try again."; return; }
+        st.voice = { blob: blob, seconds: secs, key: "" };
+        var a = $r("#pcRecAudio"); a.src = URL.createObjectURL(blob); a.classList.remove("hidden");
+        $r("#pcRecClear").classList.remove("hidden"); $r("#pcMatch").classList.remove("hidden");
+        $r("#pcRecStatus").textContent = "Recorded " + Math.round(secs) + " seconds.";
+      };
+      rec.start();
+      btn.textContent = "Stop recording";
+    } catch (e) {
+      st.rec = null;
+      say("The microphone is not allowed. Allow it for AUCTIFEX in your phone settings, then try again.");
+    }
+  }
+  function clearVoice() {
+    st.voice = null;
+    var a = $r("#pcRecAudio"); a.removeAttribute("src"); a.classList.add("hidden");
+    $r("#pcRecClear").classList.add("hidden"); $r("#pcMatch").classList.add("hidden");
+    $r("#pcRec").textContent = "Start recording"; $r("#pcRecStatus").textContent = "Up to 60 seconds. Your music will play quietly under your voice.";
+  }
+  function matchVoice() {
+    if (!st.voice || !st.items.length) return;
+    var closing = $r("#pcClosing").checked ? CLOSING : 0;
+    var per = Math.max(1.5, Math.min(8, Math.round((st.voice.seconds - closing) / st.items.length * 2) / 2));
+    $r("#pcSeconds").value = per;
+    updateAll();
+    toast("Each photo now lasts " + per + " seconds.");
+  }
+
+  // ---- Making ----
+  function settings(size) {
+    var c = $r("#pcClosing").checked ? { name: $r("#pcCName").value.trim(), line: $r("#pcCLine").value.trim(), contact: $r("#pcCContact").value.trim() } : null;
+    if (c && !(c.name || c.line || c.contact)) c = null;
+    var b = H.brand();
+    return {
+      action: "photos_start", owns: true, items: itemsPayload(), size: size,
+      look: val("look"), strength: $r("#pcStrength").value, transition: val("transition"), motion: val("motion"),
+      captionStyle: val("cstyle"), captionPos: $r("#pcCapPos").value, fit: val("fit") || "fill",
+      seconds: parseFloat($r("#pcSeconds").value) || 3, title: $r("#pcTitle").value.trim(), closing: c,
+      description: $r("#pcDesc").value, businessName: $r("#pcCName").value,
+      logo: !!(b.logo && $r("#pcLogo").checked), logoPos: b.pos, logoSize: b.size,
+      music: !!(b.music && $r("#pcMusic").checked), musicVol: b.vol,
+      voice: st.voice && st.voice.key || undefined
+    };
+  }
+
+  async function makeAll() {
+    if (st.busy) return;
+    if (!requireLogin("Log in to use Photo clips.", "clips")) return;
+    if (!st.items.length) return say("Add your photos first.");
+    var list = sizes();
+    if (!list.length) return say("Choose at least one size.");
+    if (!$r("#pcOwns").checked) return say("Please tick the box to confirm you may use these photos.");
+    if (total() > MAX_SECONDS) return say("That is too long. A clip can be " + MAX_SECONDS + " seconds at most.");
+    st.busy = true; $r("#pcMake").disabled = true; say("");
+    try {
+      await ensureUploaded();
+      if (st.voice && !st.voice.key) {
+        var d = await H.call({ action: "photo_upload", kinds: ["voice"] });
+        await H.putFile(d.files[0].putUrl, st.voice.blob);
+        st.voice.key = d.files[0].key;
+      }
+      for (var i = 0; i < list.length; i++) {
+        say("Making the " + list[i] + " clip (" + (i + 1) + " of " + list.length + ")…", "success");
+        var started = await H.call(settings(list[i]));
+        await H.track(started.jobId, msg(), "Starting");
+        var blob = await H.fetchClip(started.jobId);
+        addResult(blob, list[i]);
+      }
+      say("Done. Download or share your clip below.", "success");
+      noteHistory(list);
+      if (window.logWork && !window.saveClipsNote) window.logWork();
+      saveDraft();
+    } catch (e) { say(e.message || "The clip could not be made."); }
+    finally { st.busy = false; $r("#pcMake").disabled = false; }
+  }
+
+  var LABEL = { vertical: "Vertical", square: "Square", wide: "Wide" };
+  function caption() {
+    var t = [($r("#pcTitle").value || "").trim(), (st.ai && st.ai.summary) || ""].filter(Boolean).join("\n\n");
+    var tags = (st.ai && st.ai.tags || []).map(function (x) { return "#" + x; }).join(" ");
+    return (t + (tags ? "\n\n" + tags : "")).trim();
+  }
+  function addResult(blob, size) {
+    var href = URL.createObjectURL(blob), n = ++st.seq, name = "auctifex-photo-clip-" + size + ".mp4";
+    st.results[n] = { blob: blob, name: name };
+    $r("#pcResults").insertAdjacentHTML("afterbegin",
+      '<div class="clip-card pc-result" data-r="' + n + '"><p class="th-kicker">' + LABEL[size] + ' clip</p>' +
+      '<video controls playsinline preload="auto" src="' + href + '#t=0.3"></video>' +
+      '<div class="th-actions"><button type="button" class="primary-btn th-btn pc-dl">Download clip</button>' +
+      '<button type="button" class="secondary-btn pc-share">Share to an app</button>' +
+      '<button type="button" class="secondary-btn pc-sched">Schedule a post</button></div>' +
+      (caption() ? '<div class="th-actions"><button type="button" class="secondary-btn pc-copy">Copy caption and tags</button></div>' : "") +
+      '<p class="message pc-rmsg"></p></div>');
+  }
+  async function resultClick(e) {
+    var card = e.target.closest(".pc-result");
+    if (!card) return;
+    var r = st.results[+card.dataset.r], m = card.querySelector(".pc-rmsg");
+    try {
+      if (e.target.closest(".pc-dl")) { var a = await H.deliverClip(r.blob, r.name, false); if (a) showMessage(m, a, "success"); }
+      else if (e.target.closest(".pc-share")) { var b = await H.deliverClip(r.blob, r.name, true); if (b) showMessage(m, b, "success"); }
+      else if (e.target.closest(".pc-sched")) {
+        go("reminders");
+        $("reminderTitle").value = ("Post clip: " + ($r("#pcTitle").value || "photo clip")).slice(0, 200);
+        $("reminderNote").value = caption();
+        toast("Caption added. Pick a time, and download your clip to post it.");
+      } else if (e.target.closest(".pc-copy")) {
+        copyText(caption()).then(function (ok) { toast(ok ? "Copied" : "Could not copy"); });
+      }
+    } catch (err) { showMessage(m, err.message || "That did not work."); }
+  }
+
+  // One short note per finished run goes into History
+  function noteHistory(list) {
+    try {
+      var look = byId(M.looks, val("look")).name, tr = byId(M.transitions, val("transition")).name, mo = byId(M.motions, val("motion")).name;
+      var title = "Clips: Photo clip, " + st.items.length + " item" + (st.items.length === 1 ? "" : "s");
+      var text = "Look: " + look + ". Transition: " + tr + ". Motion: " + mo + ". Sizes: " + list.map(function (x) { return LABEL[x]; }).join(", ") + "." +
+        ($r("#pcTitle").value ? "\nTitle: " + $r("#pcTitle").value : "") + (st.ai && st.ai.summary ? "\n\n" + st.ai.summary : "") +
+        "\n\n" + list.length + " credit" + (list.length === 1 ? "" : "s") + " used. The video files are not kept here, so download your clips when they are ready.";
+      if (window.saveClipsNote) window.saveClipsNote(title, text); else if (window.logWork) window.logWork();
+    } catch (e) { if (window.logWork) window.logWork(); }
+  }
+
+  // ---- Drafts: settings and uploaded photo keys are kept on this phone for 7 days ----
+  function draftKey() { return "auc_photo_draft_" + (typeof currentUser !== "undefined" && currentUser ? currentUser.id : ""); }
+  function draftInfo() {
+    try {
+      var d = JSON.parse(localStorage.getItem(draftKey()) || "null");
+      if (!d || Date.now() - d.at > 7 * 86400000 || !d.items || !d.items.length) return null;
+      return d;
+    } catch (e) { return null; }
+  }
+  function saveDraft() {
+    try {
+      if (!st.items.length || st.items.some(function (it) { return !it.key; })) return;
+      localStorage.setItem(draftKey(), JSON.stringify({
+        at: Date.now(), items: st.items.map(function (it) { return { key: it.key, type: it.type, caption: it.caption || "" }; }),
+        look: val("look"), transition: val("transition"), motion: val("motion"), cstyle: val("cstyle"), strength: $r("#pcStrength").value,
+        capPos: $r("#pcCapPos").value, seconds: $r("#pcSeconds").value, fit: val("fit"), title: $r("#pcTitle").value, desc: $r("#pcDesc").value,
+        cname: $r("#pcCName").value, cline: $r("#pcCLine").value, ccontact: $r("#pcCContact").value, closing: $r("#pcClosing").checked
+      }));
+    } catch (e) { /* drafts are a convenience */ }
+  }
+  async function loadDraft() {
+    var d = draftInfo();
+    if (!d) return;
+    try {
+      var keys = d.items.map(function (i) { return i.key; });
+      var res = await H.call({ action: "photo_urls", keys: keys });
+      st.items = d.items.filter(function (i) { return res.urls[i.key]; }).map(function (i) {
+        return { id: ++st.seq, type: i.type, key: i.key, preview: res.urls[i.key], caption: i.caption || "" };
+      });
+      if (!st.items.length) throw new Error("Those photos have expired. Please add them again.");
+      setPick("look", d.look); setPick("transition", d.transition); setPick("motion", d.motion); setPick("cstyle", d.cstyle);
+      $r("#pcStrength").value = d.strength; $r("#pcCapPos").value = d.capPos; $r("#pcSeconds").value = d.seconds;
+      var fit = $r('input[name="pc_fit"][value="' + (d.fit || "fill") + '"]'); if (fit) { fit.checked = true; fit.dispatchEvent(new Event("change", { bubbles: true })); }
+      $r("#pcTitle").value = d.title || ""; $r("#pcDesc").value = d.desc || ""; $r("#pcCName").value = d.cname || ""; $r("#pcCLine").value = d.cline || ""; $r("#pcCContact").value = d.ccontact || "";
+      $r("#pcClosing").checked = d.closing !== false; $r("#pcClosingBox").classList.toggle("hidden", !$r("#pcClosing").checked);
+      paintItems(); updateAll(); say("Draft loaded.", "success");
+    } catch (e) { say(e.message || "The draft could not be opened."); }
+  }
+
+  return { mount: mount, open: open, refresh: refresh, _templates: TEMPLATES };
+})();

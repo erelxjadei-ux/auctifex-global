@@ -31,6 +31,9 @@ const R2_SECRET = Deno.env.get("R2_SECRET_ACCESS_KEY") || "";
 const r2Ready = Boolean(R2_ACCOUNT && R2_BUCKET && R2_KEY && R2_SECRET);
 const MAX_UPLOADS_PER_DAY = 5;
 const UPLOAD_KEY = /^u\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|mov|webm|mkv|m4v)$/;
+const PHOTO_KEY = /^u\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+const VOICE_KEY = /^u\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(webm|m4a|mp3|ogg|wav)$/;
+const MAX_PHOTOS_PER_DAY = 120;
 async function r2Url(method: "GET" | "PUT" | "DELETE", key: string, seconds: number): Promise<string> {
   const client = new AwsClient({ accessKeyId: R2_KEY, secretAccessKey: R2_SECRET, service: "s3", region: "auto" });
   const target = `https://${R2_ACCOUNT}.r2.cloudflarestorage.com/${R2_BUCKET}/${key}?X-Amz-Expires=${seconds}`;
@@ -89,6 +92,26 @@ Deno.serve(async (req) => {
       if (job.status === "error") return send({ ...out, error: job.error || "Something went wrong." });
       if (job.status !== "done") return send(out);
 
+      // Photo clips and AI storyboards: 1 credit each, charged once when they finish
+      if (job.type === "photos" || job.type === "story") {
+        if (job.type === "story" && !job.result) return send(out);
+        if (!job.charged) {
+          const { data: spend, error: spendError } = await admin.rpc("spend_credits", {
+            p_request: jobId, p_user: userId, p_tool: "clips", p_cost: 1,
+          });
+          if (spendError) {
+            const { data: done } = await admin.from("usage").select("cost").eq("request_id", jobId).eq("user_id", userId).maybeSingle();
+            if (!done) return send({ status: "running", percent: 99, stage: "Finishing" });
+          } else if (!spend?.allowed) {
+            return send({ ...out, status: "error", error: "Not enough credits. This needs 1." });
+          } else {
+            await admin.rpc("finish_spend", { p_request: jobId });
+          }
+          await fetch(`${server}/job/${jobId}/charged`, { method: "POST", headers: hdr, body: JSON.stringify({ cost: 1 }) });
+        }
+        return send({ ...out, success: true, cost: 1, ...(job.type === "story" ? { story: job.result } : {}) });
+      }
+
       // Finished moments: charge once (the job id doubles as the credit request id)
       if (job.result) {
         if (!job.charged) {
@@ -132,6 +155,86 @@ Deno.serve(async (req) => {
       await admin.auth.admin.updateUserById(userId, { app_metadata: { ...meta, clips_uploads: { day: today, n: used + 1 } } });
       const objectKey = `u/${userId}/${crypto.randomUUID()}.${ext}`;
       return send({ key: objectKey, putUrl: await r2Url("PUT", objectKey, 3600) });
+    }
+
+    // ---- Photo clips: signed links for the phone to send photos (or a voice recording) to ----
+    if (action === "photo_upload") {
+      if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);
+      if (available < 1) return send({ error: "You need at least 1 credit. See Plans & credits in the menu." }, 402);
+      const kinds = Array.isArray(body.kinds) ? body.kinds.slice(0, 21) : [];
+      if (!kinds.length) return send({ error: "Bad request." }, 400);
+      const today = new Date().toISOString().slice(0, 10);
+      const meta = (who.user.app_metadata || {}) as Record<string, any>;
+      const used = meta.photo_uploads?.day === today ? Number(meta.photo_uploads.n) || 0 : 0;
+      if (used + kinds.length > MAX_PHOTOS_PER_DAY) return send({ error: `You can upload ${MAX_PHOTOS_PER_DAY} photos a day. Try again tomorrow.` }, 429);
+      await admin.auth.admin.updateUserById(userId, { app_metadata: { ...meta, photo_uploads: { day: today, n: used + kinds.length } } });
+      const files = [];
+      for (const k of kinds) {
+        const voice = k === "voice";
+        const ext = voice ? "webm" : (k === "png" || k === "webp" ? k : "jpg");
+        const objectKey = `u/${userId}/${crypto.randomUUID()}.${ext}`;
+        files.push({ key: objectKey, putUrl: await r2Url("PUT", objectKey, 3600) });
+      }
+      return send({ files });
+    }
+
+    // Fresh viewing links for saved drafts (photos are kept for 7 days)
+    if (action === "photo_urls") {
+      if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);
+      const keys = Array.isArray(body.keys) ? body.keys.slice(0, 21).map(String) : [];
+      const out: Record<string, string> = {};
+      for (const k of keys) {
+        if (k.startsWith(`u/${userId}/`) && (PHOTO_KEY.test(k) || UPLOAD_KEY.test(k))) out[k] = await r2Url("GET", k, 3600);
+      }
+      return send({ urls: out });
+    }
+
+    // Make the clip, or ask the AI for a storyboard. Credits are taken when it finishes.
+    if (action === "photos_start" || action === "story_start") {
+      if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);
+      if (available < 1) return send({ error: "You need at least 1 credit. See Plans & credits in the menu." }, 402);
+      if (body.owns !== true) return send({ error: "Please confirm you own or may use these photos." }, 400);
+      const rawItems = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
+      if (!rawItems.length) return send({ error: "Add at least one photo." }, 400);
+      const items = [];
+      for (const it of rawItems) {
+        const k = String(it?.key || "");
+        const isVideo = it?.type === "video";
+        if (!k.startsWith(`u/${userId}/`) || !(isVideo ? UPLOAD_KEY.test(k) : PHOTO_KEY.test(k))) return send({ error: "One of the photos was not found. Please add it again." }, 400);
+        items.push({
+          type: isVideo ? "video" : "photo", url: await r2Url("GET", k, 7200),
+          caption: String(it?.caption || "").slice(0, 90),
+          seconds: Math.max(1.5, Math.min(8, Number(it?.seconds) || 3)),
+        });
+      }
+      const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+      const common = { async: true, owner: userId, items, description: str(body.description, 600), businessName: str(body.businessName, 60) };
+      if (action === "story_start") {
+        const r = await fetch(`${server}/story`, { method: "POST", headers: hdr, body: JSON.stringify(common) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return send({ error: d.error || "Could not start the AI." }, 400);
+        return send({ jobId: d.jobId });
+      }
+      const voiceKey = str(body.voice, 120);
+      const c = body.closing && typeof body.closing === "object" ? body.closing : null;
+      const r = await fetch(`${server}/photos`, {
+        method: "POST", headers: hdr,
+        body: JSON.stringify({
+          ...common,
+          size: str(body.size, 12), look: str(body.look, 20), strength: str(body.strength, 10),
+          transition: str(body.transition, 20), motion: str(body.motion, 20),
+          captionStyle: str(body.captionStyle, 12), captionPos: str(body.captionPos, 10),
+          fit: body.fit === "fit" ? "fit" : "fill", seconds: Math.max(1.5, Math.min(8, Number(body.seconds) || 3)),
+          title: str(body.title, 70),
+          closing: c ? { name: str(c.name, 60), line: str(c.line, 80), contact: str(c.contact, 80) } : null,
+          ...(r2Ready && body.logo === true ? { logoUrl: await r2Url("GET", `brand/${userId}/logo`, 7200), logoPos: str(body.logoPos, 20), logoSize: str(body.logoSize, 20) } : {}),
+          ...(r2Ready && body.music === true ? { musicUrl: await r2Url("GET", `brand/${userId}/music`, 7200), musicVol: str(body.musicVol, 10) } : {}),
+          ...(r2Ready && voiceKey && VOICE_KEY.test(voiceKey) && voiceKey.startsWith(`u/${userId}/`) ? { voiceUrl: await r2Url("GET", voiceKey, 7200) } : {}),
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return send({ error: d.error || "Could not start the clip." }, 400);
+      return send({ jobId: d.jobId });
     }
 
     // ---- Logo and music: private files kept per person, used when making clips ----
