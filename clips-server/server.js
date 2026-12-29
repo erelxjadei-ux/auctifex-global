@@ -579,6 +579,34 @@ function hasAudio(file) {
   });
 }
 
+// W.F 109 and 110: photo clips and the AI storyboard (see photos.js and fx.js)
+const fx = require("./fx");
+async function geminiParts(parts) {
+  const payload = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { temperature: 0.6, responseMimeType: "application/json", maxOutputTokens: 4096 } });
+  const models = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter(m => m !== GEMINI_MODEL)];
+  let last = 0;
+  const deadline = Date.now() + 120000;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline) break;
+      let r;
+      try { r = await fetch(GEMINI_BASE + "/v1beta/models/" + model + ":generateContent", { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY }, body: payload, signal: AbortSignal.timeout(90000) }); }
+      catch { last = 0; continue; }
+      if (r.ok) {
+        const data = await r.json();
+        const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+        if (text) return text;
+        last = 204; break;
+      }
+      last = r.status;
+      if (![429, 500, 503, 504].includes(r.status)) break;
+      await new Promise(ok => setTimeout(ok, 1500));
+    }
+  }
+  throw new HttpError("The AI service is busy (" + last + "). Please try again in a minute.", 502);
+}
+const photos = require("./photos")({ ffmpeg, download, HttpError, BRAND_HOST, LOGO_PCT, LOGO_POS, MUSIC_VOL, gemini: p => impl.gemini(p) });
+impl.gemini = geminiParts;
 impl.fetchBrand = fetchBrand;
 impl.download = download;
 async function brandPass(file, body, vertical, seconds, dir, onFrac) {
@@ -681,6 +709,8 @@ function startJob(type, owner, body) {
   (async () => {
     try {
       if (type === "analyze") job.result = await runAnalyze(body, report);
+      else if (type === "story") job.result = await photos.runStory(body, report);
+      else if (type === "photos") { const r = await photos.runPhotos(body, report); job.file = r.out; job.dir = r.dir; }
       else { const r = await runCut(body, report); job.file = r.out; job.dir = r.dir; }
       job.percent = 100; job.stage = "Done"; job.status = "done";
     } catch (e) {
@@ -701,10 +731,20 @@ function cleanJobs() {
 if (require.main === module) setInterval(cleanJobs, 60000).unref();
 
 function jobView(j) {
-  return { id: j.id, owner: j.owner, status: j.status, percent: j.percent, stage: j.stage, error: j.error, charged: j.charged, cost: j.cost, more: j.more, result: j.status === "done" ? j.result : null, hasFile: !!j.file };
+  return { id: j.id, type: j.type, owner: j.owner, status: j.status, percent: j.percent, stage: j.stage, error: j.error, charged: j.charged, cost: j.cost, more: j.more, result: j.status === "done" ? j.result : null, hasFile: !!j.file };
 }
 
 async function jobRoutes(req, res) {
+  if (req.method === "POST" && (req.url === "/story" || req.url === "/photos")) {
+    const body = await readBody(req);
+    const type = req.url === "/story" ? "story" : "photos";
+    if (type === "story" && !GEMINI_KEY) return json(res, 500, { error: "The AI key is not set on the server." }), true;
+    if (running >= MAX_JOBS) return json(res, 429, { error: "The server is busy. Try again in a minute." }), true;
+    const mine = [...jobs.values()].filter(j => j.owner === String(body.owner || "") && j.status === "running" && (j.type === "photos" || j.type === "story")).length;
+    if (mine >= 2) return json(res, 429, { error: "You already have clips being made. Wait for them to finish." }), true;
+    const job = startJob(type, body.owner, body);
+    return json(res, 200, { jobId: job.id }), true;
+  }
   if (req.method === "POST" && (req.url === "/analyze" || req.url === "/cut")) {
     const body = await readBody(req);
     if (body.async !== true) return null;
@@ -744,6 +784,7 @@ async function jobRoutes(req, res) {
     return json(res, 200, { ok: true }), true;
   }
   if (req.method === "GET" && m[2] === "/file") {
+    if (j.type === "photos" && !j.charged) return json(res, 403, { error: "This clip has not been paid for yet." }), true;
     if (!j.file || !fs.existsSync(j.file)) return json(res, 404, { error: "The clip is not ready." }), true;
     const stat = fs.statSync(j.file);
     res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": stat.size });
@@ -793,6 +834,10 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) json(res, 500, { error: "Something went wrong." });
   }
 });
-if (require.main === module) server.listen(PORT, () => console.log("Clips server on " + PORT));
+if (require.main === module) {
+  server.listen(PORT, () => console.log("Clips server on " + PORT));
+  // This server's ffmpeg may be older than the one the styles were written on: switch off anything it cannot do
+  fx.selfTest(a => ffmpeg(a)).then(b => console.log(b.length ? "Styles switched off on this server: " + b.join(", ") : "All styles work on this server."), e => console.error("Style self-test failed:", e.message));
+}
 
-module.exports = { server, cleanMoments, cleanReel, cleanReels, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST, brandPass, hasAudio };
+module.exports = { photos, fx, server, cleanMoments, cleanReel, cleanReels, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST, brandPass, hasAudio };
