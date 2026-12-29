@@ -26,7 +26,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=34">
+  <link rel="stylesheet" href="style.css?v=35">
   <script src="theme.js?v=3"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
@@ -71,6 +71,24 @@
   </div>
 </div>
 
+<div id="welcomeGate" class="welcome-gate hidden" role="dialog" aria-modal="true" aria-label="Welcome to AUCTIFEX">
+  <div class="welcome-gate-box">
+    <p class="eyebrow">Welcome</p>
+    <h2>Welcome to AUCTIFEX Global</h2>
+    <div id="welcomeCredits" class="welcome-credits"></div>
+    <h3>What you can do</h3>
+    <div class="welcome-list">
+      <p><strong>Social Media</strong><br>Write posts and schedule them. A short post is 1 credit.</p>
+      <p><strong>Bio Optimizer</strong><br>A sharper bio for any platform. 1 credit.</p>
+      <p><strong>Proposals</strong><br>Turn notes into a client proposal. Long answers cost 1 more credit.</p>
+      <p><strong>Client Tracker</strong><br>Keep clients and follow-up dates. Free for up to 5 clients.</p>
+      <p><strong>Clips</strong><br>Turn a long video into short clips with subtitles. 1 credit per minute of the original video, and downloads are free.</p>
+    </div>
+    <p class="welcome-description">Good to know: you also get 5 free tries of each writing tool, the first change to a result (Shorter, More formal, Rewrite) is free, and credits are returned if something fails. Find this page again any time in the menu under Welcome guide.</p>
+    <button type="button" id="welcomeStart" class="primary-btn">Get started</button>
+  </div>
+</div>
+
 <div id="menuOverlay" class="menu-overlay hidden">
   <aside class="menu-panel" aria-label="Menu">
     <div class="menu-heading">
@@ -86,6 +104,7 @@
       <button type="button" data-view="accounts">My accounts</button>
       <button type="button" data-view="settings">Account &amp; settings</button>
       <button type="button" data-view="theme">Theme &amp; colours</button>
+      <button type="button" id="welcomeBtn">Welcome guide</button>
       <a href="about.html">About &amp; how it works</a>
       <button type="button" data-view="support">Support</button>
       <button type="button" id="shareMenuBtn">Share AUCTIFEX</button>
@@ -703,7 +722,7 @@
 <p id="toast" class="toast hidden" aria-live="polite"></p>
 
 <script src="files.js?v=4"></script>
-<script src="app.js?v=32"></script>
+<script src="app.js?v=33"></script>
 <script src="clips.js?v=26"></script>
 <script src="modes.js?v=2"></script>
 </body>

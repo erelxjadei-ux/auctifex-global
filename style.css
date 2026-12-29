@@ -1531,3 +1531,13 @@ input, textarea, select { background: var(--bg); border-color: var(--line); colo
 
 /* ===== W.F 106: the menu opens above the top banner (its heading and close button were hidden behind it) ===== */
 .menu-overlay { z-index: 200; }
+
+/* ===== W.F 108: welcome page for new accounts ===== */
+.welcome-gate { position: fixed; inset: 0; z-index: 9000; overflow-y: auto; padding: 22px 18px 40px; background: var(--bg); color: var(--text); }
+.welcome-gate-box { width: min(460px, 100%); margin: 0 auto; display: grid; gap: 14px; }
+.welcome-credits { padding: 18px; border: 1px solid var(--line); border-radius: var(--r, 18px); background: var(--card); }
+.welcome-credits .big { font-size: 2.2rem; font-weight: 700; color: var(--accent); line-height: 1.1; }
+.welcome-credits p { margin: 6px 0 0; color: var(--muted); }
+.welcome-list { display: grid; gap: 10px; }
+.welcome-list p { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-xs, 12px); background: var(--card); color: var(--muted); }
+.welcome-list strong { color: var(--text); }

@@ -459,7 +459,43 @@ async function signedIn(user) {
   if (window.AucMode) AucMode.sync(user);
   await Promise.all([loadProfile(), loadBusiness(), loadReminders(), loadLinks()]);
   if (activeTool === "home") loadDash();
+  maybeWelcome(user);
 }
+
+// ---------- Welcome page for new accounts ----------
+function welcomeCreditsHtml() {
+  const bought = currentProfile?.credits_remaining ?? 0;
+  const extra = [];
+  for (const [key, label] of Object.entries(PLAN_NAMES)) {
+    const bucket = proBucket(key);
+    if (bucket) extra.push(key === "clients" ? `${label} is active` : `${label}: ${bucket.credits} credits`);
+  }
+  const mins = Math.max(0, Math.floor(bought));
+  return `<div class="big">⚡ ${bought} credits</div>
+    <p>These are yours to use on any tool, and they do not expire.${mins ? ` For Clips, that is enough for a video of up to ${mins} minute${mins === 1 ? "" : "s"}.` : ""}</p>
+    ${extra.length ? `<p>${extra.join(" · ")}</p>` : ""}`;
+}
+function showWelcome() {
+  $("welcomeCredits").innerHTML = welcomeCreditsHtml();
+  $("welcomeGate").classList.remove("hidden");
+  $("welcomeGate").scrollTop = 0;
+}
+function closeWelcome() {
+  $("welcomeGate").classList.add("hidden");
+  try { localStorage.setItem("auc_welcomed_" + (currentUser ? currentUser.id : ""), "1"); } catch (e) {}
+  if (currentUser && supabaseClient) supabaseClient.auth.updateUser({ data: { auc_welcomed: true } }).catch(() => {});
+}
+function maybeWelcome(user) {
+  try {
+    if (!user || !currentProfile) return;
+    if (user.user_metadata?.auc_welcomed) return;
+    if (localStorage.getItem("auc_welcomed_" + user.id)) return;
+    const isNew = Date.now() - new Date(user.created_at).getTime() < 7 * 86400000; // older accounts find it in the menu
+    if (isNew) showWelcome();
+  } catch (e) {}
+}
+$("welcomeStart").addEventListener("click", closeWelcome);
+$("welcomeBtn").addEventListener("click", () => { closeOverlay("menuOverlay"); if (!currentUser) return requireLogin("Log in to see your credits."); showWelcome(); });
 
 // ---------- Keeping web and app in step ----------
 let refreshing = false;
