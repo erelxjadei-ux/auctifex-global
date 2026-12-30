@@ -137,9 +137,9 @@ window.PhotoClips = (function () {
       '<label class="th-check"><input class="pc-size" type="checkbox" value="square"> Square 1:1 (Instagram, Facebook)</label>' +
       '<label class="th-check"><input class="pc-size" type="checkbox" value="wide"> Wide 16:9 (YouTube)</label>' +
       '<label class="th-check"><input id="pcOwns" type="checkbox"> I own these photos or have permission to use them</label>' +
+      '<p class="message pc-message" aria-live="polite"></p>' +
       '<button id="pcMake" class="primary-btn" type="button">Make my clip</button>' +
       '<p id="pcCost" class="welcome-description"></p>' +
-      '<p class="message pc-message" aria-live="polite"></p>' +
       '<div id="pcResults"></div>';
     wire();
     refresh();
@@ -476,7 +476,12 @@ window.PhotoClips = (function () {
   }
 
   async function makeAll() {
-    if (st.busy) return;
+    try { await makeAllNow(); }
+    catch (e) { st.busy = false; var b = $r("#pcMake"); if (b) b.disabled = false; say("Something went wrong: " + ((e && e.message) || e)); }
+  }
+  async function makeAllNow() {
+    toast("Making your clip…");
+    if (st.busy) return say("Your clip is still being made. Please wait.", "success");
     if (!requireLogin("Log in to use Photo clips.", "clips")) return;
     if (!st.items.length) return say("Add your photos first.");
     var list = sizes();
