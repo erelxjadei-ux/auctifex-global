@@ -236,16 +236,20 @@ window.PhotoClips = (function () {
     return await within(8000, new Promise(function (ok, bad) { c.toBlob(function (b) { b ? ok(b) : bad(new Error("This photo could not be prepared.")); }, "image/jpeg", 0.86); }));
   }
 
-  var adding = false;
+  var adding = false, lastRun = 0;
   async function addFiles() {
     if (adding) return;
     adding = true;
-    try { await addFilesNow(); } finally { adding = false; }
+    try { await addFilesNow(); } finally { adding = false; lastRun = Date.now(); }
   }
   async function addFilesNow() {
     var input = $r("#pcFiles"), files = Array.prototype.slice.call(input.files || []);
     input.value = "";
-    if (!files.length) { fnote("No file was received from your phone. Try again, or paste a photo link instead."); return; }
+    if (!files.length) {
+      // Some phones fire the event twice; the second one is empty. Ignore it when photos are already in.
+      if (st.items.length || Date.now() - lastRun < 8000) return;
+      fnote("No file was received from your phone. Try again, or paste a photo link instead."); return;
+    }
     fnote("Your phone sent " + files.length + " file" + (files.length === 1 ? "" : "s") + ". Adding…", "success");
     if (st.items.length + files.length > MAX_ITEMS) { fnote("You can add up to " + MAX_ITEMS + " photos or videos."); files = files.slice(0, Math.max(0, MAX_ITEMS - st.items.length)); }
     var added = 0, failed = 0;
