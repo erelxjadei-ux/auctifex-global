@@ -355,6 +355,29 @@ window.Clips = (function () {
   var BRAND_ROWS = '<label class="th-check clip-brand-logo hidden"><input type="checkbox" class="clip-logo" checked> Add my logo</label>' +
     '<label class="th-check clip-brand-music hidden"><input type="checkbox" class="clip-music" checked> Add my music</label>';
 
+  // W.F 114: look, camera effect and transition for video clips. Same menus as Photo clips (only effects that work on video).
+  function styleHtml(i) {
+    var M = window.FXMENU;
+    if (!M) return "";
+    function pick(kind, title, list, none) {
+      var rows = '<label class="pc-opt"><input type="radio" name="vs_' + kind + '_' + i + '" value="" checked><span><b>' + none[0] + '</b><small>' + none[1] + '</small></span></label>' +
+        list.map(function (x) { return '<label class="pc-opt"><input type="radio" name="vs_' + kind + '_' + i + '" value="' + x.id + '"><span><b>' + esc(x.name) + '</b><small>' + esc(x.desc) + '</small></span></label>'; }).join("");
+      return '<details class="clip-edit pc-pick vs-pick"><summary>' + title + ': <b class="pc-cur">' + none[0] + '</b></summary><div class="clip-edit-body pc-list">' + rows + '</div></details>';
+    }
+    return '<details class="clip-edit"><summary>Style and effects (optional)</summary><div class="clip-edit-body">' +
+      pick("look", "Look", M.looks, ["No look", "Keep the original colours."]) +
+      '<label>Look strength</label><select class="vs-strength"><option value="light">Light</option><option value="normal" selected>Normal</option><option value="strong">Strong</option></select>' +
+      pick("motion", "Camera effect", M.motions.filter(function (x) { return x.video && x.id !== "none"; }), ["No effect", "Leave the picture as it is."]) +
+      pick("transition", isReel() ? "Transition between parts" : "Fade in and out", M.transitions.filter(function (x) { return x.id !== "cut"; }), [isReel() ? "Cut (no transition)" : "None", isReel() ? "Join the parts with a plain cut." : "Start and end with no fade."]) +
+      '<p class="welcome-description">No extra credits. Effects can make the clip take a little longer.</p></div></details>';
+  }
+  function styleOf(card) {
+    function v(kind) { var r = card.querySelector('input[name^="vs_' + kind + '_"]:checked'); return r ? r.value : ""; }
+    var el = card.querySelector(".vs-strength");
+    var st = { look: v("look"), motion: v("motion"), transition: v("transition"), strength: el ? el.value : "normal" };
+    return st.look || st.motion || st.transition ? st : undefined;
+  }
+
   function reelHtml(r, i) {
     var t = r.title + "\n\n" + r.summary + "\n\n" + r.tags.map(function (x) { return "#" + x; }).join(" ");
     return '<div class="clip-card" data-i="' + i + '">' +
@@ -364,8 +387,8 @@ window.Clips = (function () {
       '<p class="welcome-description">Parts: ' + r.parts.map(function (p) { return mmss(p.start) + "–" + mmss(p.end); }).join(" · ") + "</p>" +
       '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
       '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
-      BRAND_ROWS +
-      '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
+      styleHtml(i) + BRAND_ROWS +
+      '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body clip-trim-body"></div></details>' +
       '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make highlights reel</button>' +
       '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(t) + '">Copy title, summary and tags</button></div>' +
       '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
@@ -384,8 +407,8 @@ window.Clips = (function () {
         '<p class="clip-tags">' + m.tags.map(function (t) { return "#" + esc(t); }).join(" ") + "</p>" +
         '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
         '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
-        BRAND_ROWS +
-        '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body"></div></details>' +
+        styleHtml(i) + BRAND_ROWS +
+        '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body clip-trim-body"></div></details>' +
         '<div class="th-actions"><button type="button" class="primary-btn clip-make">Make clip</button>' +
         '<button type="button" class="secondary-btn clip-copy" data-text="' + esc(text) + '">Copy title, summary and tags</button></div>' +
         '<p class="message clip-msg" aria-live="polite"></p><div class="clip-out"></div></div>';
@@ -409,7 +432,7 @@ window.Clips = (function () {
       });
     });
     h += '<p class="welcome-description">Fix any wrong word in the subtitles. If you make a clip longer, subtitles for the new seconds are written for you when you make the clip (it takes a little longer).</p>';
-    card.querySelector(".clip-edit-body").innerHTML = h;
+    card.querySelector(".clip-trim-body").innerHTML = h;
   }
   function refreshEdits() {
     $("clipsResults").querySelectorAll(".clip-card").forEach(editBody);
@@ -463,7 +486,7 @@ window.Clips = (function () {
     try {
       var started = await call({ action: "cut_start", analysisId: aid, url: state.url, upload: state.upload || undefined, owns: true, start: m.start, end: m.end, lines: m.lines, parts: m.parts, orig: (m.parts || [m]).map(function (p) { return { start: p.os, end: p.oe }; }), vertical: card.querySelector(".clip-vertical").checked, captions: card.querySelector(".clip-captions").checked,
         logo: state.brand.logo && card.querySelector(".clip-logo").checked, music: state.brand.music && card.querySelector(".clip-music").checked,
-        logoPos: state.brand.pos, logoSize: state.brand.size, musicVol: state.brand.vol });
+        logoPos: state.brand.pos, logoSize: state.brand.size, musicVol: state.brand.vol, style: styleOf(card) });
       await track(started.jobId, msg, "Starting");
       var res = { data: await fetchClip(started.jobId) };
       var href = URL.createObjectURL(res.data), name = "auctifex-clip-" + (+card.dataset.i + 1) + ".mp4";
@@ -574,6 +597,13 @@ window.Clips = (function () {
       else if (e.target.closest(".clip-back")) show("");
     });
     if (window.PhotoClips) PhotoClips.mount($("clipsPhotoInner"), helpers());
+    $("clipsResults").addEventListener("change", function (e) {
+      var r = e.target;
+      if (r.name && r.name.indexOf("vs_") === 0) {
+        var lab = r.closest(".vs-pick").querySelector(".pc-cur");
+        if (lab) lab.textContent = r.nextElementSibling.querySelector("b").textContent;
+      }
+    });
     $("clipsFind").addEventListener("click", find);
     $("clipsMore").addEventListener("click", findMore);
     $("clipsSections").addEventListener("click", function (e) { if (e.target.closest(".clip-sec-go")) useSections(); else if (e.target.closest(".clip-own-go")) useOwn(); });

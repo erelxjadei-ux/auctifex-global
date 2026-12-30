@@ -298,6 +298,7 @@ Deno.serve(async (req) => {
           orig: Array.isArray(body.orig) ? body.orig.slice(0, 8).map((o: any) => ({ start: Number(o.start), end: Number(o.end) })) : undefined,
           lines: Array.isArray(body.lines) ? body.lines.slice(0, 120) : undefined,
           captions: body.captions === true, vertical: body.vertical === true,
+          style: body.style && typeof body.style === "object" ? { look: String(body.style.look ?? "").slice(0, 20), motion: String(body.style.motion ?? "").slice(0, 20), transition: String(body.style.transition ?? "").slice(0, 20), strength: String(body.style.strength ?? "").slice(0, 10) } : undefined,
           ...(r2Ready && body.logo === true ? { logoUrl: await r2Url("GET", `brand/${userId}/logo`, 7200), logoPos: String(body.logoPos || ""), logoSize: String(body.logoSize || "") } : {}),
           ...(r2Ready && body.music === true ? { musicUrl: await r2Url("GET", `brand/${userId}/music`, 7200), musicVol: String(body.musicVol || "") } : {}),
         }),
