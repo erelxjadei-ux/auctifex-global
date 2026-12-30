@@ -66,7 +66,10 @@ window.PhotoClips = (function () {
   function $r(sel) { return root.querySelector(sel); }
   function msg() { return $r(".pc-message"); }
   function fnote(text, type) { showMessage($r("#pcFileNote"), text, type || "error"); }
-  function say(text, type) { showMessage(msg(), text, type || "error"); }
+  function say(text, type) {
+    var m = msg(); showMessage(m, text, type || "error");
+    if (text && m && m.scrollIntoView) { try { m.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) { m.scrollIntoView(); } }
+  }
   function byId(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return list[0]; }
 
   // A list of choices with a one-line description under each name
@@ -373,7 +376,10 @@ window.PhotoClips = (function () {
     if (st.busy) return;
     if (!requireLogin("Log in to use Photo clips.", "clips")) return;
     if (!st.items.length) return say("Add your photos first.");
-    if (!$r("#pcOwns").checked) return say("Please tick the box to confirm you may use these photos.");
+    if (!$r("#pcOwns").checked) {
+      var own = $r("#pcOwns").closest("label"); if (own && own.scrollIntoView) own.scrollIntoView({ block: "center" });
+      return say("Tick the box \"I own these photos or have permission to use them\" above the button, then tap Make my clip again.");
+    }
     st.busy = true; $r("#pcAI").disabled = true; say("");
     try {
       await ensureUploaded();
