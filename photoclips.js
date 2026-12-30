@@ -144,6 +144,9 @@ window.PhotoClips = (function () {
   }
 
   function wire() {
+    $r("#pcFiles").addEventListener("click", function (e) {
+      if (st.items.length >= MAX_ITEMS) { e.preventDefault(); fnote("You already have " + MAX_ITEMS + " photos. Remove one to add another."); }
+    });
     $r("#pcFiles").addEventListener("change", addFiles);
     $r("#pcFiles").addEventListener("input", function () { if (this.files && this.files.length) addFiles(); });
     $r("#pcLinkAdd").addEventListener("click", addLink);
@@ -247,6 +250,7 @@ window.PhotoClips = (function () {
     input.value = "";
     if (!files.length) {
       // Some phones fire the event twice; the second one is empty. Ignore it when photos are already in.
+      if (st.items.length >= MAX_ITEMS) { fnote("You already have " + MAX_ITEMS + " photos. Remove one to add another."); return; }
       if (st.items.length || Date.now() - lastRun < 8000) return;
       fnote("No file was received from your phone. Try again, or paste a photo link instead."); return;
     }
