@@ -340,12 +340,35 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         if (request == PICK_FILE) {
             if (chooser != null) {
-                chooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+                Uri[] picked = WebChromeClient.FileChooserParams.parseResult(result, data);
+                if ((picked == null || picked.length == 0) && result == RESULT_OK && data != null) picked = readPicked(data);
+                chooser.onReceiveValue(picked);
                 chooser = null;
             }
             return;
         }
         super.onActivityResult(request, result, data);
+    }
+
+    // Some gallery apps return several photos in ways the standard reader misses: collect them all by hand
+    private Uri[] readPicked(Intent data) {
+        java.util.ArrayList<Uri> list = new java.util.ArrayList<>();
+        try {
+            android.content.ClipData clip = data.getClipData();
+            if (clip != null) for (int i = 0; i < clip.getItemCount(); i++) { Uri u = clip.getItemAt(i).getUri(); if (u != null) list.add(u); }
+            if (data.getData() != null && !list.contains(data.getData())) list.add(data.getData());
+            Bundle extras = data.getExtras();
+            if (extras != null) {
+                for (String key : extras.keySet()) {
+                    Object value = extras.get(key);
+                    if (value instanceof Uri) { if (!list.contains(value)) list.add((Uri) value); }
+                    else if (value instanceof java.util.List) {
+                        for (Object item : (java.util.List<?>) value) if (item instanceof Uri && !list.contains(item)) list.add((Uri) item);
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return list.isEmpty() ? null : list.toArray(new Uri[0]);
     }
 
     @Override
