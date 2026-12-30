@@ -860,6 +860,27 @@ async function brandFetchRoute(req, res) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// W.F 116: a photo from a link. The server fetches it, shrinks it to a jpg and stores it in the user's private upload area.
+async function photoFetchRoute(req, res) {
+  const body = await readBody(req);
+  let put;
+  try { put = new URL(String(body.putUrl || "")); } catch { return json(res, 400, { error: "Bad request." }); }
+  if (put.protocol !== "https:" || !BRAND_HOST.test(put.hostname)) return json(res, 400, { error: "Bad request." });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "photo-"));
+  try {
+    const f = path.join(dir, "in"), o = path.join(dir, "out.jpg");
+    try { await impl.download(String(body.url || ""), f, 0, undefined, 12 * 1024 * 1024); }
+    catch (e) { return json(res, 400, { error: /too large/i.test(e.message) ? "That photo is too large (12 MB at most)." : "Could not open that link. Make sure it is public and a direct link to the photo." }); }
+    const kinds = await kindProbe(f);
+    if (!/video/.test(kinds)) return json(res, 400, { error: "That link is not a picture. Use a link to a jpg, png or webp image." });
+    try { await ffmpeg(["-y", "-i", f, "-frames:v", "1", "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease", "-q:v", "3", o]); }
+    catch { return json(res, 400, { error: "That picture could not be read." }); }
+    const r = await fetch(put, { method: "PUT", body: fs.readFileSync(o) });
+    if (!r.ok) return json(res, 502, { error: "Could not save the photo. Try again." });
+    json(res, 200, { ok: true });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method === "GET" && (req.url === "/health" || req.url === "/")) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("AUCTIFEX Clips server is running"); }
@@ -869,6 +890,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && req.url === "/cut") return await cut(req, res);
     if (req.method === "POST" && req.url === "/analyze") return await analyze(req, res);
     if (req.method === "POST" && req.url === "/brand-fetch") return await brandFetchRoute(req, res);
+    if (req.method === "POST" && req.url === "/photo-fetch") return await photoFetchRoute(req, res);
     json(res, 404, { error: "Not found." });
   } catch (e) {
     if (!res.headersSent) json(res, 500, { error: "Something went wrong." });

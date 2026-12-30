@@ -256,6 +256,25 @@ Deno.serve(async (req) => {
       return send({ putUrl: await r2Url("PUT", brandKey, 900) });
     }
 
+    // ---- Photo from a link: the server fetches it, shrinks it and keeps a private copy for 7 days ----
+    if (action === "photo_link") {
+      if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);
+      if (available < 1) return send({ error: "You need at least 1 credit. See Plans & credits in the menu." }, 402);
+      let link = "";
+      try { link = directLink(String(body.url || "").trim()); if (new URL(link).protocol !== "https:") throw new Error(); }
+      catch { return send({ error: "Paste a full https link to a photo." }, 400); }
+      const today = new Date().toISOString().slice(0, 10);
+      const meta = (who.user.app_metadata || {}) as Record<string, any>;
+      const used = meta.photo_uploads?.day === today ? Number(meta.photo_uploads.n) || 0 : 0;
+      if (used + 1 > MAX_PHOTOS_PER_DAY) return send({ error: `You can add ${MAX_PHOTOS_PER_DAY} photos a day. Try again tomorrow.` }, 429);
+      const photoKey = `u/${userId}/${crypto.randomUUID()}.jpg`;
+      const r = await fetch(`${server}/photo-fetch`, { method: "POST", headers: hdr, body: JSON.stringify({ url: link, putUrl: await r2Url("PUT", photoKey, 300) }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) return send({ error: d.error || "Could not save that link." }, 400);
+      await admin.auth.admin.updateUserById(userId, { app_metadata: { ...meta, photo_uploads: { day: today, n: used + 1 } } });
+      return send({ key: photoKey, url: await r2Url("GET", photoKey, 3600) });
+    }
+
     // ---- Logo or music from a link: the server fetches it once and keeps a private copy ----
     if (action === "brand_link") {
       if (!r2Ready) return send({ error: "Uploads are not set up yet." }, 503);

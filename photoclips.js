@@ -21,6 +21,7 @@ window.PhotoClips = (function () {
   function esc(s) { return H.esc(s); }
   function $r(sel) { return root.querySelector(sel); }
   function msg() { return $r(".pc-message"); }
+  function fnote(text, type) { showMessage($r("#pcFileNote"), text, type || "error"); }
   function say(text, type) { showMessage(msg(), text, type || "error"); }
   function byId(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return list[0]; }
 
@@ -49,6 +50,9 @@ window.PhotoClips = (function () {
       '<div id="pcDraftBox" class="hidden"><button type="button" class="secondary-btn pc-draft">Continue my last draft</button></div>' +
       '<label for="pcFiles">1. Your photos (and short videos)</label>' +
       '<input id="pcFiles" type="file" accept="image/*,video/*" multiple>' +
+      '<p id="pcFileNote" class="message" aria-live="polite"></p>' +
+      '<div class="pc-linkrow"><input id="pcLink" type="url" placeholder="Or paste a photo link (https)" autocomplete="off"><button type="button" id="pcLinkAdd" class="secondary-btn">Add link</button></div>' +
+      '<p class="welcome-description">Links must be public and go straight to the photo. Google Drive and Dropbox share links work.</p>' +
       '<div id="pcItems" class="pc-items"></div>' +
       '<label for="pcTemplate">2. Start from an idea (optional)</label>' +
       '<select id="pcTemplate"><option value="">No template</option>' + Object.keys(TEMPLATES).map(function (k) { return '<option value="' + k + '">' + esc(TEMPLATES[k].name) + '</option>'; }).join("") + '</select>' +
@@ -96,6 +100,7 @@ window.PhotoClips = (function () {
 
   function wire() {
     $r("#pcFiles").addEventListener("change", addFiles);
+    $r("#pcLinkAdd").addEventListener("click", addLink);
     $r("#pcItems").addEventListener("click", itemClick);
     $r("#pcItems").addEventListener("input", function (e) {
       var inp = e.target.closest(".pc-cap");
@@ -170,23 +175,49 @@ window.PhotoClips = (function () {
   async function addFiles() {
     var input = $r("#pcFiles"), files = Array.prototype.slice.call(input.files || []);
     input.value = "";
-    if (!files.length) return;
-    if (st.items.length + files.length > MAX_ITEMS) { say("You can add up to " + MAX_ITEMS + " photos or videos. Remove some first."); files = files.slice(0, Math.max(0, MAX_ITEMS - st.items.length)); }
+    if (!files.length) { fnote("No file was received from your phone. Try again, or paste a photo link instead."); return; }
+    if (st.items.length + files.length > MAX_ITEMS) { fnote("You can add up to " + MAX_ITEMS + " photos or videos."); files = files.slice(0, Math.max(0, MAX_ITEMS - st.items.length)); }
+    var added = 0, failed = 0;
     for (var i = 0; i < files.length; i++) {
-      var f = files[i], isVideo = /^video\//.test(f.type);
+      var f = files[i], isVideo = /^video\//.test(f.type) || /\.(mp4|mov|webm|mkv|m4v)$/i.test(f.name || "");
+      fnote("Adding " + (i + 1) + " of " + files.length + "…", "success");
       try {
         if (isVideo) {
-          if (f.size > 130 * 1024 * 1024) { say("A video can be at most 130 MB in a photo clip. Choose a shorter one."); continue; }
+          if (f.size > 130 * 1024 * 1024) { fnote("A video can be at most 130 MB in a photo clip."); failed++; continue; }
           st.items.push({ id: ++st.seq, type: "video", file: f, preview: URL.createObjectURL(f), caption: "" });
         } else {
-          say("Preparing photo " + (i + 1) + " of " + files.length + "…", "success");
-          var blob = await shrink(f);
+          var blob;
+          try { blob = await shrink(f); }
+          catch (e) {
+            // Could not shrink on this phone: send the original if it is small enough
+            if (f.size > 10 * 1024 * 1024) throw e;
+            blob = f;
+          }
           st.items.push({ id: ++st.seq, type: "photo", blob: blob, preview: URL.createObjectURL(blob), caption: "" });
         }
-      } catch (e) { say(e.message || "That file could not be added."); }
+        added++;
+        st.ai = null; paintItems(); updateAll();
+      } catch (e) { failed++; fnote((e && e.message) || "That file could not be added."); }
     }
-    if (msg().textContent.indexOf("Preparing") === 0) say("");
-    st.ai = null; paintItems(); updateAll();
+    if (added && !failed) fnote(added + " added.", "success");
+    else if (added && failed) fnote(added + " added, " + failed + " could not be added.");
+    else if (!failed) fnote("");
+  }
+
+  // A photo from a link: the server fetches and shrinks it
+  async function addLink() {
+    var box = $r("#pcLink"), url = box.value.trim();
+    if (!requireLogin("Log in to use Photo clips.", "clips")) return;
+    if (!url) return fnote("Paste a link to a photo first.");
+    if (st.items.length >= MAX_ITEMS) return fnote("You can add up to " + MAX_ITEMS + " photos or videos.");
+    var btn = $r("#pcLinkAdd");
+    btn.disabled = true; fnote("Fetching the photo…", "success");
+    try {
+      var d = await H.call({ action: "photo_link", url: url });
+      st.items.push({ id: ++st.seq, type: "photo", key: d.key, preview: d.url, caption: "" });
+      box.value = ""; st.ai = null; paintItems(); updateAll(); fnote("Photo added.", "success");
+    } catch (e) { fnote(e.message || "Could not add that link."); }
+    finally { btn.disabled = false; }
   }
 
   function paintItems() {

@@ -1559,3 +1559,5 @@ input, textarea, select { background: var(--bg); border-color: var(--line); colo
 .pc-opt input { width: 20px; height: 20px; padding: 0; margin: 2px 0 0; flex: none; }
 .pc-opt span { display: grid; gap: 2px; }
 .pc-opt small { color: var(--muted); }
+
+.pc-linkrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; margin-top: 8px; }
