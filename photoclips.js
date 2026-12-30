@@ -378,7 +378,7 @@ window.PhotoClips = (function () {
     if (!st.items.length) return say("Add your photos first.");
     if (!$r("#pcOwns").checked) {
       var own = $r("#pcOwns").closest("label"); if (own && own.scrollIntoView) own.scrollIntoView({ block: "center" });
-      return say("Tick the box \"I own these photos or have permission to use them\" above the button, then tap Make my clip again.");
+      return say("Tick the box \"I own these photos or have permission to use them\" above the button, then tap Let AI plan it again.");
     }
     st.busy = true; $r("#pcAI").disabled = true; say("");
     try {
@@ -481,9 +481,12 @@ window.PhotoClips = (function () {
     if (!st.items.length) return say("Add your photos first.");
     var list = sizes();
     if (!list.length) return say("Choose at least one size.");
-    if (!$r("#pcOwns").checked) return say("Please tick the box to confirm you may use these photos.");
+    if (!$r("#pcOwns").checked) {
+      var own = $r("#pcOwns").closest("label"); if (own && own.scrollIntoView) own.scrollIntoView({ block: "center" });
+      return say("Tick the box \"I own these photos or have permission to use them\" above the button, then tap Make my clip again.");
+    }
     if (total() > MAX_SECONDS) return say("That is too long. A clip can be " + MAX_SECONDS + " seconds at most.");
-    st.busy = true; $r("#pcMake").disabled = true; say("");
+    st.busy = true; $r("#pcMake").disabled = true; say("Starting… getting your photos ready.", "success");
     try {
       await ensureUploaded();
       if (st.voice && !st.voice.key) {
