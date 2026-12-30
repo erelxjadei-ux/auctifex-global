@@ -530,29 +530,69 @@ function writeAss(file, lines, offset, vertical) {
 }
 
 // Cuts one piece, or several pieces joined into one video. All pieces use identical settings so joining is lossless.
-async function cutParts(src, out, parts, vertical, captions, onFrac) {
+// W.F 114: an optional style {look, strength, motion, transition} adds a colour look, a camera effect, fades and transitions.
+// With no style the clip is cut exactly as before.
+function cleanStyle(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const fxm = require("./fx");
+  const look = fxm.LOOK_BY[raw.look] && !fxm.broken.has("look:" + raw.look) ? raw.look : "";
+  const motion = fxm.MOTION_BY[raw.motion] && fxm.MOTION_BY[raw.motion].video && raw.motion !== "none" && !fxm.broken.has("motion:" + raw.motion) ? raw.motion : "";
+  const tr = String(raw.transition || "");
+  const transition = fxm.TRANS_BY[tr] && tr !== "cut" ? tr : "";
+  const strength = ["light", "normal", "strong"].includes(raw.strength) ? raw.strength : "normal";
+  return look || motion || transition ? { look, motion, transition, strength } : null;
+}
+
+async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
   const enc = ["-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-movflags", "+faststart"];
   const dir = path.dirname(out);
+  const st = cleanStyle(style), W = vertical ? 720 : 1280, H = vertical ? 1280 : 720;
+  const joined = parts.length > 1;
   const filterFor = (p, i) => {
-    let f = (vertical ? "crop=ih*9/16:ih,scale=720:1280," : "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,") + "setsar=1";
-    if (captions && p.lines && p.lines.length) {
-      const ass = path.join(dir, "cap" + i + ".ass");
-      writeAss(ass, p.lines, p.start, vertical);
-      f += ",ass=" + ass;
-    }
-    return ["-vf", f];
+    const base = (vertical ? "crop=ih*9/16:ih,scale=720:1280," : "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,") + "setsar=1";
+    const ass = captions && p.lines && p.lines.length ? path.join(dir, "cap" + i + ".ass") : "";
+    if (ass) writeAss(ass, p.lines, p.start, vertical);
+    const len = p.end - p.start, fadeEnds = st && st.transition && !joined && len > 2;
+    if (!st || (!st.look && !st.motion && !fadeEnds)) return ["-vf", base + (ass ? ",ass=" + ass : "")];
+    const fxm = require("./fx");
+    let g = "[0:v]" + base + "[b]", cur = "b";
+    if (st.look) { g += ";" + fxm.lookGraph(st.look, st.strength, cur, "lk", "lk" + i); cur = "lk"; }
+    if (st.motion) { g += ";" + fxm.videoMotion(st.motion, len, W, H, cur, "mo", "mo" + i); cur = "mo"; }
+    if (fadeEnds) { g += ";[" + cur + "]fade=t=in:st=0:d=0.4,fade=t=out:st=" + (len - 0.4).toFixed(2) + ":d=0.4[fd]"; cur = "fd"; }
+    g += ";[" + cur + "]" + (ass ? "ass=" + ass : "null") + "[v]";
+    const af = fadeEnds ? ["-af", "afade=t=in:st=0:d=0.4,afade=t=out:st=" + (len - 0.4).toFixed(2) + ":d=0.4"] : [];
+    return ["-filter_complex", g, "-map", "[v]", "-map", "0:a?", ...af];
   };
   if (parts.length === 1) {
     await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, "-t", String(parts[0].end - parts[0].start), ...filterFor(parts[0], 0), ...enc, out], parts[0].end - parts[0].start, onFrac);
     return;
   }
-  const list = [], totalLen = parts.reduce((t, p) => t + (p.end - p.start), 0);
+  const list = [], totalLen = parts.reduce((t, p) => t + (p.end - p.start), 0), files = [];
   let doneLen = 0;
   for (let i = 0; i < parts.length; i++) {
     const f = path.join(dir, "part" + i + ".mp4"), len = parts[i].end - parts[i].start;
     await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, "-t", String(len), ...filterFor(parts[i], i), ...enc, f], len, fr => { if (onFrac) onFrac((doneLen + fr * len) / totalLen * 0.97); });
     doneLen += len;
     list.push("file '" + f + "'");
+    files.push(f);
+  }
+  if (st && st.transition) {
+    // Join with a real transition (and a matching sound crossfade) instead of a hard cut
+    const fxm = require("./fx"), lens = parts.map(p => p.end - p.start), D = Math.max(0.3, Math.min(0.7, Math.min.apply(null, lens) * 0.3));
+    const sound = await hasAudio(files[0]);
+    const args = ["-y"];
+    files.forEach(f => args.push("-i", f));
+    let g = "", vPrev = "0:v", aPrev = "0:a", acc = lens[0];
+    for (let i = 1; i < files.length; i++) {
+      const x = fxm.transitionFor(st.transition, i - 1) || "fade";
+      g += "[" + vPrev + "][" + i + ":v]xfade=transition=" + x + ":duration=" + D + ":offset=" + (acc - D).toFixed(3) + "[v" + i + "];";
+      if (sound) g += "[" + aPrev + "][" + i + ":a]acrossfade=d=" + D + "[a" + i + "];";
+      vPrev = "v" + i; aPrev = "a" + i; acc += lens[i] - D;
+    }
+    g = g.replace(/;$/, "");
+    args.push("-filter_complex", g, "-map", "[" + vPrev + "]", ...(sound ? ["-map", "[" + aPrev + "]"] : []), ...enc, out);
+    await ffmpeg(args, acc);
+    return;
   }
   fs.writeFileSync(path.join(dir, "list.txt"), list.join("\n"));
   await ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", path.join(dir, "list.txt"), "-c", "copy", "-movflags", "+faststart", out]);
@@ -672,7 +712,7 @@ async function runCut(body, report) {
     }
     report(31, "Cutting your clip");
     const branded = Boolean(body.logoUrl || body.musicUrl);
-    await cutParts(src, out, parts, body.vertical === true, body.captions === true, f => report(31 + f * (branded ? 50 : 67), body.captions === true ? "Cutting and adding subtitles" : "Cutting your clip"));
+    await cutParts(src, out, parts, body.vertical === true, body.captions === true, f => report(31 + f * (branded ? 50 : 67), body.captions === true ? "Cutting and adding subtitles" : "Cutting your clip"), body.style);
     if (branded) {
       report(82, "Adding your logo and music");
       const seconds = parts.reduce((t, p) => t + (p.end - p.start), 0);
@@ -840,4 +880,4 @@ if (require.main === module) {
   fx.selfTest(a => ffmpeg(a)).then(b => console.log(b.length ? "Styles switched off on this server: " + b.join(", ") : "All styles work on this server."), e => console.error("Style self-test failed:", e.message));
 }
 
-module.exports = { photos, fx, server, cleanMoments, cleanReel, cleanReels, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST, brandPass, hasAudio };
+module.exports = { cleanStyle, photos, fx, server, cleanMoments, cleanReel, cleanReels, cutParts, getSource, impl, friendlyYtError, SOCIAL_HOST, brandPass, hasAudio };
