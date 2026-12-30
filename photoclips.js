@@ -100,6 +100,7 @@ window.PhotoClips = (function () {
 
   function wire() {
     $r("#pcFiles").addEventListener("change", addFiles);
+    $r("#pcFiles").addEventListener("input", function () { if (this.files && this.files.length) addFiles(); });
     $r("#pcLinkAdd").addEventListener("click", addLink);
     $r("#pcItems").addEventListener("click", itemClick);
     $r("#pcItems").addEventListener("input", function (e) {
@@ -151,17 +152,25 @@ window.PhotoClips = (function () {
   // ---- Photos: shrink on the phone first so uploads are small and quick ----
   function find(id) { for (var i = 0; i < st.items.length; i++) if (st.items[i].id === id) return st.items[i]; return null; }
 
+  // Each way of opening a photo gets a time limit, because some phones never answer
+  function within(ms, promise) {
+    return new Promise(function (ok, bad) {
+      var t = setTimeout(function () { bad(new Error("Opening the photo took too long.")); }, ms);
+      promise.then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); bad(e); });
+    });
+  }
+  function openImage(file) {
+    return new Promise(function (ok, bad) {
+      var img = new Image(), u = URL.createObjectURL(file);
+      img.onload = function () { URL.revokeObjectURL(u); ok(img); };
+      img.onerror = function () { URL.revokeObjectURL(u); bad(new Error("This photo could not be opened.")); };
+      img.src = u;
+    });
+  }
   async function shrink(file) {
     var bmp;
-    try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
-    catch (e) {
-      bmp = await new Promise(function (ok, bad) {
-        var img = new Image(), u = URL.createObjectURL(file);
-        img.onload = function () { URL.revokeObjectURL(u); ok(img); };
-        img.onerror = function () { URL.revokeObjectURL(u); bad(new Error("This photo could not be opened.")); };
-        img.src = u;
-      });
-    }
+    try { bmp = await within(8000, openImage(file)); }
+    catch (e) { bmp = await within(8000, createImageBitmap(file)); }
     var w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight, k = Math.min(1, SHRINK / Math.max(w, h));
     var c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
@@ -169,13 +178,20 @@ window.PhotoClips = (function () {
     g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); // flat colour behind see-through png photos
     g.drawImage(bmp, 0, 0, c.width, c.height);
     if (bmp.close) bmp.close();
-    return await new Promise(function (ok, bad) { c.toBlob(function (b) { b ? ok(b) : bad(new Error("This photo could not be prepared.")); }, "image/jpeg", 0.86); });
+    return await within(8000, new Promise(function (ok, bad) { c.toBlob(function (b) { b ? ok(b) : bad(new Error("This photo could not be prepared.")); }, "image/jpeg", 0.86); }));
   }
 
+  var adding = false;
   async function addFiles() {
+    if (adding) return;
+    adding = true;
+    try { await addFilesNow(); } finally { adding = false; }
+  }
+  async function addFilesNow() {
     var input = $r("#pcFiles"), files = Array.prototype.slice.call(input.files || []);
     input.value = "";
     if (!files.length) { fnote("No file was received from your phone. Try again, or paste a photo link instead."); return; }
+    fnote("Your phone sent " + files.length + " file" + (files.length === 1 ? "" : "s") + ". Adding…", "success");
     if (st.items.length + files.length > MAX_ITEMS) { fnote("You can add up to " + MAX_ITEMS + " photos or videos."); files = files.slice(0, Math.max(0, MAX_ITEMS - st.items.length)); }
     var added = 0, failed = 0;
     for (var i = 0; i < files.length; i++) {
