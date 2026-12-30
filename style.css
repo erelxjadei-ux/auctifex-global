@@ -1561,3 +1561,5 @@ input, textarea, select { background: var(--bg); border-color: var(--line); colo
 .pc-opt small { color: var(--muted); }
 
 .pc-linkrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; margin-top: 8px; }
+
+.pc-group { margin: 14px 0 2px; color: var(--accent); font-weight: 700; font-size: 0.9em; }
