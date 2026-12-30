@@ -64,7 +64,7 @@ window.PhotoClips = (function () {
 
   function esc(s) { return H.esc(s); }
   function $r(sel) { return root.querySelector(sel); }
-  function msg() { return $r(".pc-message"); }
+  function msg() { return $r("#pcMsg"); }
   function fnote(text, type) { showMessage($r("#pcFileNote"), text, type || "error"); }
   function say(text, type) {
     var m = msg(); showMessage(m, text, type || "error");
@@ -137,7 +137,7 @@ window.PhotoClips = (function () {
       '<label class="th-check"><input class="pc-size" type="checkbox" value="square"> Square 1:1 (Instagram, Facebook)</label>' +
       '<label class="th-check"><input class="pc-size" type="checkbox" value="wide"> Wide 16:9 (YouTube)</label>' +
       '<label class="th-check"><input id="pcOwns" type="checkbox"> I own these photos or have permission to use them</label>' +
-      '<p class="message pc-message" aria-live="polite"></p>' +
+      '<p id="pcMsg" class="message" aria-live="polite"></p>' +
       '<button id="pcMake" class="primary-btn" type="button">Make my clip</button>' +
       '<p id="pcCost" class="welcome-description"></p>' +
       '<div id="pcResults"></div>';
