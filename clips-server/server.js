@@ -573,13 +573,14 @@ function vfxGraph(kind, len, vIn, hasA, tag) {
     return { g, v: tag + "V", a: hasA ? tag + "A" : "", len: total };
   };
   if (kind === "freeze") {
-    // The picture holds on the last frame for a moment while the sound keeps going
-    return { g: "[" + vIn + "]trim=duration=" + len.toFixed(2) + ",setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1.2[" + tag + "V]" + (hasA ? ";[0:a]atrim=0:" + (len + 1.2).toFixed(2) + ",asetpts=PTS-STARTPTS[" + tag + "A]" : ""), v: tag + "V", a: hasA ? tag + "A" : "", len: len + 1.2 };
+    // The picture holds on the last frame for 1.5 seconds while the sound keeps going
+    return { g: "[" + vIn + "]trim=duration=" + len.toFixed(2) + ",setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1.5[" + tag + "V]" + (hasA ? ";[0:a]atrim=0:" + (len + 1.5).toFixed(2) + ",asetpts=PTS-STARTPTS[" + tag + "A]" : ""), v: tag + "V", a: hasA ? tag + "A" : "", len: len + 1.5 };
   }
-  if (len < 8) return null;
+  if (len < 5) return null;
+  const w = Math.min(3, len * 0.3), w2 = w / 2;
   if (kind === "reverse") return seg([[0, len, 1, false], [len - 2, len, 1, true]]);
-  if (kind === "slowmo") return seg([[0, mid - 1, 1, false], [mid - 1, mid + 1, 0.5, false], [mid + 1, len, 1, false]]);
-  if (kind === "timelapse") return seg([[0, mid - 2, 1, false], [mid - 2, mid + 2, 2, false], [mid + 2, len, 1, false]]);
+  if (kind === "slowmo") return seg([[0, mid - w2, 1, false], [mid - w2, mid + w2, 0.5, false], [mid + w2, len, 1, false]]);
+  if (kind === "timelapse") return seg([[0, mid - w, 1, false], [mid - w, mid + w, 2, false], [mid + w, len, 1, false]]);
   return null;
 }
 
@@ -588,7 +589,7 @@ async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
   const dir = path.dirname(out);
   const st = cleanStyle(style), W = vertical ? 720 : 1280, H = vertical ? 1280 : 720;
   const joined = parts.length > 1;
-  const srcAudio = st && st.vfx ? await hasAudio(src) : true;
+  const srcAudio = st && (st.vfx || st.opening || st.ending || st.effect || st.transition) ? await hasAudio(src) : true;
   const lensOut = parts.map(p => p.end - p.start); // the real length of each part after any moment effect
   // returns the ffmpeg arguments for one part (and its final length in lensOut)
   const filterFor = (p, i) => {
@@ -603,7 +604,6 @@ async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
     const fxm = require("./fx");
     let g = "[0:v]" + base + "[b]", cur = "b";
     if (st.motion) { g += ";" + fxm.videoMotion(st.motion, len, W, H, cur, "mo", "mo" + i, st.strength); cur = "mo"; }
-    if (st.effect) { g += ";" + fxm.lightFx(st.effect, len, W, H, cur, "ef", "ef" + i, st.strength); cur = "ef"; }
     if (st.look) { g += ";" + fxm.lookGraph(st.look, st.strength, cur, "lk", "lk" + i); cur = "lk"; }
     g += ";[" + cur + "]" + (ass ? "ass=" + ass : "null") + "[tx]"; cur = "tx";
     let aLabel = "", outLen = len;
@@ -612,15 +612,37 @@ async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
       if (x) { g += ";" + x.g; cur = x.v; aLabel = x.a; outLen = x.len; }
     }
     lensOut[i] = outLen;
-    // Opening on the first part, ending on the last part (a single part gets both); a plain fade when no opening or ending is chosen
-    const useOpen = first && (st.opening || (!joined && st.transition)), useEnd = lastP && (st.ending || (!joined && st.transition));
-    if (useOpen) { g += ";" + fxm.openingGraph(st.opening || "fadeblack", cur, "op", W); cur = "op"; }
-    if (useEnd) { g += ";" + fxm.endingGraph(st.ending || "fadeblack", outLen, cur, "en", W); cur = "en"; }
-    const af = [];
-    if (useOpen) af.push("afade=t=in:st=0:d=0.4");
-    if (useEnd) af.push("afade=t=out:st=" + Math.max(0, outLen - 0.5).toFixed(2) + ":d=0.5");
-    if (aLabel) { g += ";[" + aLabel + "]" + (af.length ? af.join(",") : "anull") + "[ao]"; return ["-filter_complex", g, "-map", "[" + cur + "]", "-map", "[ao]", "-t", String(outLen.toFixed(2))]; }
-    return ["-filter_complex", g, "-map", "[" + cur + "]", "-map", "0:a?", ...(af.length ? ["-af", af.join(",")] : []), "-t", String(outLen.toFixed(2))];
+    // Opening and extra effect play on a held first frame BEFORE the video, ending and extra effect on a held last frame AFTER it,
+    // so they are easy to see and never cover the video. First part gets the intro, last part gets the outro (a single part gets both).
+    const useOpen = first && (st.opening || st.effect || (!joined && st.transition)), useEnd = lastP && (st.ending || st.effect || (!joined && st.transition));
+    const HOLD = 1.2;
+    let lead = 0, tail = 0, A = aLabel ? "[" + aLabel + "]" : (srcAudio ? "[0:a]" : "");
+    if (useOpen) {
+      g += ";[" + cur + "]split=2[mv][ih];[ih]trim=end_frame=1,setpts=PTS-STARTPTS,loop=loop=-1:size=1:start=0,trim=duration=" + HOLD + ",setpts=PTS-STARTPTS,fps=30[ih2]";
+      let ic = "ih2";
+      if (st.effect) { g += ";" + fxm.lightFx(st.effect, HOLD, W, H, ic, "ie", "ie" + i, st.strength); ic = "ie"; }
+      g += ";" + fxm.introGraph(st.opening || (st.effect ? "fadeblack" : "fadeblack"), ic, "io", W, HOLD);
+      g += ";[io][mv]concat=n=2:v=1:a=0[cv1]"; cur = "cv1"; lead = HOLD;
+    }
+    if (useEnd) {
+      const outAt = (outLen + lead).toFixed(2);
+      g += ";[" + cur + "]tpad=stop_mode=clone:stop_duration=" + HOLD + ",setpts=PTS-STARTPTS,split=2[x1][x2];[x1]trim=end=" + outAt + ",setpts=PTS-STARTPTS[mv2];[x2]trim=start=" + outAt + ",setpts=PTS-STARTPTS,trim=duration=" + HOLD + ",setpts=PTS-STARTPTS,fps=30[oh2]";
+      let oc = "oh2";
+      if (st.effect) { g += ";" + fxm.lightFx(st.effect, HOLD, W, H, oc, "oe", "oe" + i, st.strength); oc = "oe"; }
+      g += ";" + fxm.outroGraph(st.ending || "fadeblack", oc, "oo", W, HOLD);
+      g += ";[mv2][oo]concat=n=2:v=1:a=0[cv2]"; cur = "cv2"; tail = HOLD;
+    }
+    const total = outLen + lead + tail;
+    lensOut[i] = total;
+    if (!lead && !tail && !aLabel) return ["-filter_complex", g, "-map", "[" + cur + "]", "-map", "0:a?", "-t", String(total.toFixed(2))];
+    if (A) {
+      const af = [];
+      if (lead) af.push("adelay=" + Math.round(lead * 1000) + ":all=1");
+      if (tail) af.push("apad=pad_dur=" + tail);
+      g += ";" + A + (af.length ? af.join(",") : "anull") + "[ao]";
+      return ["-filter_complex", g, "-map", "[" + cur + "]", "-map", "[ao]", "-t", String(total.toFixed(2))];
+    }
+    return ["-filter_complex", g, "-map", "[" + cur + "]", "-t", String(total.toFixed(2))];
   };
   if (parts.length === 1) {
     await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, ...filterFor(parts[0], 0), ...enc, out], parts[0].end - parts[0].start, onFrac);
@@ -638,7 +660,7 @@ async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
   if (st && st.transition) {
     // Join with a real transition (and a matching sound crossfade) instead of a hard cut
     const fxm = require("./fx"), lens = lensOut.slice();
-    const plan = fxm.joinPlan(parts.map(() => st.transition), lens);
+    const plan = fxm.joinPlan(parts.map(() => st.transition), lens, 2.2);
     const sound = await hasAudio(files[0]);
     const args = ["-y"];
     files.forEach(f => args.push("-i", f));

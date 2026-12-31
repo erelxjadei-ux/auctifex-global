@@ -210,7 +210,7 @@ module.exports = function makePhotos(deps) {
       // 3. The filter graph
       const joins = list.length - 1;
       const ids = []; for (let k = 0; k < joins; k++) ids.push(list[k + 1].trans || defTrans);
-      const plan = joins ? fx.joinPlan(ids, list.map(s => s.S)) : [];
+      const plan = joins ? fx.joinPlan(ids, list.map(s => s.S), 1.7) : [];
       const args = ["-y", "-hide_banner", "-loglevel", "error"];
       let n = 0;
       const g = [];

@@ -68,10 +68,10 @@ const MOTIONS = [
   { id: "none", group: "Movement", name: "Still", desc: "The photo stays still.", video: true },
   { id: "zoomin", group: "Movement", name: "Slow zoom in", desc: "A slow push towards the centre.", video: true },
   { id: "zoomout", group: "Movement", name: "Slow zoom out", desc: "A slow pull back.", video: true },
-  { id: "panleft", group: "Movement", name: "Pan left", desc: "The camera glides to the left." },
-  { id: "panright", group: "Movement", name: "Pan right", desc: "The camera glides to the right." },
-  { id: "drift", group: "Movement", name: "Drift", desc: "A slow glide across a corner." },
-  { id: "tilt", group: "Movement", name: "Tilt", desc: "A slight rotation while it zooms." },
+  { id: "panleft", group: "Movement", name: "Pan left", desc: "The camera glides to the left.", video: true },
+  { id: "panright", group: "Movement", name: "Pan right", desc: "The camera glides to the right.", video: true },
+  { id: "drift", group: "Movement", name: "Drift", desc: "A slow glide across a corner.", video: true },
+  { id: "tilt", group: "Movement", name: "Tilt", desc: "A slight rotation while it zooms.", video: true },
   { id: "parallax", group: "Movement", name: "Parallax slide", desc: "The photo slides while it zooms, so it feels like depth." },
   { id: "ramp", group: "Beat and energy", name: "Speed ramp", desc: "A fast punch-in that eases slow.", video: true },
   { id: "pulse", group: "Beat and energy", name: "Pulse", desc: "A zoom beat, like a heartbeat.", video: true },
@@ -120,10 +120,10 @@ const ENDINGS = [
 // ---- Video clips only: what happens to a moment ----
 const VIDEO_FX = [
   { id: "none", name: "None", desc: "The moment plays normally." },
-  { id: "freeze", name: "Freeze moment", desc: "Stops on the last frame for a second, with a punch." },
-  { id: "reverse", name: "Reverse", desc: "Plays the moment backwards (moments up to 8 seconds)." },
-  { id: "slowmo", name: "Slow motion", desc: "The middle half of the moment at half speed." },
-  { id: "timelapse", name: "Timelapse", desc: "Plays the moment twice as fast." }
+  { id: "freeze", name: "Freeze moment", desc: "The picture freezes for about 1.5 seconds in the middle of the clip while the sound keeps going." },
+  { id: "reverse", name: "Reverse", desc: "Near the end, the last 2 seconds play again backwards. Needs a clip of at least 5 seconds." },
+  { id: "slowmo", name: "Slow motion", desc: "The middle of the clip drops to half speed for about 3 seconds. Needs a clip of at least 5 seconds." },
+  { id: "timelapse", name: "Timelapse", desc: "The middle of the clip speeds up to double speed. Needs a clip of at least 5 seconds." }
 ];
 
 // ---- Text ----
@@ -281,6 +281,10 @@ function videoMotion(id, dur, W, H, inL, outL, tag, strength) {
     case "ramp": return big + zp("1+" + f2(0.3 * k) + "*(1-pow(1-min(1,on/" + N + "),3))", cx, cy) + o;
     case "pulse": return big + zp("1+" + f2(0.05 * k) + "+" + f2(0.06 * k) + "*pow(sin(on*PI/15),2)", cx, cy) + o;
     case "zshake": { const e = "pow(max(0,sin(on*PI/15)),2)"; return big + zp("1.08+" + f2(0.06 * k) + "*" + e, cx + "+" + e + "*sin(on*3.1)*iw*" + f2(0.02 * k), cy + "+" + e + "*cos(on*2.7)*ih*" + f2(0.02 * k)) + o; }
+    case "panleft": return big + zp(f2(1.16 + 0.04 * k), "(iw-iw/zoom)*(1-on/" + N + ")", cy) + o;
+    case "panright": return big + zp(f2(1.16 + 0.04 * k), "(iw-iw/zoom)*on/" + N, cy) + o;
+    case "drift": return big + zp(f2(1.14 + 0.04 * k), "(iw-iw/zoom)*on/" + N, "(ih-ih/zoom)*on/" + N) + o;
+    case "tilt": return big + zp(f2(1.16 + 0.04 * k), cx, "(ih-ih/zoom)*(1-on/" + N + ")") + o;
     case "handheld": return big + zp(f2(1.08 + 0.02 * k), cx + "+sin(on*0.45)*iw*" + f2(0.014 * k), cy + "+cos(on*0.37)*ih*" + f2(0.014 * k)) + o;
     default: return "[" + inL + "]null" + o;
   }
@@ -294,13 +298,14 @@ function resolveTrans(id, k) {
   if (!ok("transition", id)) id = "fade";
   return id;
 }
-function joinPlan(ids, lens) {
+function joinPlan(ids, lens, scale) {
+  const sc = scale > 0 ? scale : 1;
   const plan = [];
   for (let k = 0; k < lens.length - 1; k++) {
     const id = resolveTrans(Array.isArray(ids) ? ids[k] : ids, k), t = TRANS_BY[id];
     const room = 0.4 * Math.min(lens[k], lens[k + 1]);
     const cut = t.x === null;
-    plan.push({ id, x: cut ? "fade" : t.x, d: cut ? 0.04 : Math.max(0.06, Math.min(t.d, room)), win: cut ? null : t.win || null, cut });
+    plan.push({ id, x: cut ? "fade" : t.x, d: cut ? 0.04 : Math.max(0.06, Math.min(t.d * sc, room)), win: cut ? null : t.win || null, cut });
   }
   return plan;
 }
@@ -377,6 +382,26 @@ function endingGraph(id, total, inL, outL, W) {
   }
 }
 
+// A longer opening or ending for video clips. It plays on a held first or last frame (length L seconds), so it never covers the video itself.
+function introGraph(id, inL, outL, W, L) {
+  const i = "[" + inL + "]", o = "[" + outL + "]", s = W / 720, l = L.toFixed(2);
+  switch (id) {
+    case "flash": return i + "eq=brightness='max(0,1-t/" + (L * 0.8).toFixed(2) + ")':eval=frame,fade=t=in:st=0:d=0.1:color=white" + o;
+    case "blurin": return i + [0, 1, 2, 3, 4].map(n => "gblur=sigma=" + Math.round([34, 22, 13, 6, 2][n] * s) + ":steps=2:enable='between(t," + (L * n / 5).toFixed(2) + "," + (L * (n + 1) / 5).toFixed(2) + ")'").join(",") + o;
+    case "glitchin": return i + "rgbashift=rh=" + Math.round(34 * s) + ":bh=-" + Math.round(34 * s) + ":gv=" + Math.round(12 * s) + ":enable='between(t,0.05,0.2)+between(t,0.35,0.45)+between(t,0.6,0.68)',noise=alls=55:allf=t:enable='lt(t," + (L * 0.7).toFixed(2) + ")'" + o;
+    default: return i + "fade=t=in:st=0:d=" + l + o;
+  }
+}
+function outroGraph(id, inL, outL, W, L) {
+  const i = "[" + inL + "]", o = "[" + outL + "]", s = W / 720, l = L.toFixed(2);
+  switch (id) {
+    case "dipwhite": return i + "fade=t=out:st=0.15:d=" + (L - 0.15).toFixed(2) + ":color=white" + o;
+    case "blurout": return i + [0, 1, 2, 3, 4].map(n => "gblur=sigma=" + Math.round([2, 6, 13, 22, 34][n] * s) + ":steps=2:enable='between(t," + (L * n / 5).toFixed(2) + "," + (L * (n + 1) / 5).toFixed(2) + ")'").join(",") + ",fade=t=out:st=" + (L * 0.6).toFixed(2) + ":d=" + (L * 0.4).toFixed(2) + o;
+    case "glitchout": return i + "rgbashift=rh=" + Math.round(34 * s) + ":bh=-" + Math.round(34 * s) + ":gv=" + Math.round(12 * s) + ":enable='between(t,0.1,0.18)+between(t,0.35,0.45)+between(t,0.6,0.7)',noise=alls=55:allf=t:enable='gt(t,0.1)',fade=t=out:st=" + (L * 0.7).toFixed(2) + ":d=" + (L * 0.3).toFixed(2) + o;
+    default: return i + "fade=t=out:st=0.15:d=" + (L - 0.15).toFixed(2) + o;
+  }
+}
+
 // ---- Transition sounds: a whoosh or a hit at each joint, made from noise and a low tone ----
 const HIT_TRANS = new Set(["flash", "burn", "rgb", "strobe", "tear", "shake", "punch", "dipwhite", "cut"]);
 function soundGraph(plan, outL) {
@@ -432,6 +457,6 @@ async function selfTest(runFfmpeg) {
 module.exports = {
   STRENGTH, LOOKS, TRANSITIONS, MOTIONS, EFFECTS, OPENINGS, ENDINGS, VIDEO_FX, CAPTION_STYLES, CAPTION_POS, CAPTION_ANIMS, FRAMES, COUNTERS, TAG_POS, COLLAGES, SPEEDS, SIZES,
   LOOK_BY, TRANS_BY, MOTION_BY, EFFECT_BY, CAP_BY, OPEN_BY, END_BY, VFX_BY, ANIM_BY, FRAME_BY, COUNTER_BY, COLLAGE_BY, MIX_ORDER, LOOK_ALIAS, TRANS_ALIAS,
-  canonLook, canonTrans, canonMotion, motionPair, lookGraph, stillMotion, lightFx, videoMotion, joinPlan, joinGraph, windowGraph, openingGraph, endingGraph, soundGraph, resolveTrans,
+  canonLook, canonTrans, canonMotion, motionPair, lookGraph, stillMotion, lightFx, videoMotion, joinPlan, joinGraph, windowGraph, openingGraph, endingGraph, introGraph, outroGraph, soundGraph, resolveTrans,
   selfTest, pick, ok, broken, MOTION_TO_EFFECT
 };

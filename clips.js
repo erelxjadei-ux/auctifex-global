@@ -371,11 +371,11 @@ window.Clips = (function () {
       pick("look", "Look", M.looks, ["No look", "Keep the original colours."]) +
       '<label>Look strength</label><select class="vs-strength"><option value="light">Light</option><option value="normal" selected>Normal</option><option value="strong">Strong</option></select>' +
       pick("motion", "Camera movement and beat", M.motions.filter(function (x) { return x.video && x.id !== "none" && x.id !== "auto"; }), ["No movement", "Leave the picture as it is."]) +
-      pick("effect", "Extra effect", M.effects.filter(function (x) { return x.id !== "none"; }), ["No extra effect", "Nothing added on top."]) +
-      pick("vfx", "Moment effect", M.videoFx.filter(function (x) { return x.id !== "none"; }), ["None", "Play the video as it is."]) +
+      pick("effect", "Extra effect (plays before and after your video)", M.effects.filter(function (x) { return x.id !== "none"; }), ["No extra effect", "Nothing added on top."]) +
+      pick("vfx", "Moment effect (in the middle, clips of 5 seconds or more)", M.videoFx.filter(function (x) { return x.id !== "none"; }), ["None", "Play the video as it is."]) +
       (isReel() ? pick("transition", "Transition between parts", M.transitions.filter(function (x) { return x.id !== "cut" && x.id !== "mix"; }), ["Cut (no transition)", "Join the parts with a plain cut."]) : "") +
-      pick("opening", "Opening (first moment)", M.openings.filter(function (x) { return x.id !== "none"; }), ["None", "Start with no opening effect."]) +
-      pick("ending", "Ending (last moment)", M.endings.filter(function (x) { return x.id !== "none"; }), ["None", "End with no ending effect."]) +
+      pick("opening", "Opening (plays before your video starts)", M.openings.filter(function (x) { return x.id !== "none"; }), ["None", "Start with no opening effect."]) +
+      pick("ending", "Ending (plays after your video ends)", M.endings.filter(function (x) { return x.id !== "none"; }), ["None", "End with no ending effect."]) +
       '<label class="th-check"><input type="checkbox" class="vs-musicstart"> Start my music from the beginning (otherwise its best part is used)</label>' +
       '<p class="welcome-description">No extra credits. Effects can make the clip take a little longer.</p></div></details>';
   }

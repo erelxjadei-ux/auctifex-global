@@ -105,6 +105,8 @@ window.PhotoClips = (function () {
       '<div class="pc-linkrow"><input id="pcLink" type="url" placeholder="Or paste a photo link (https)" autocomplete="off"><button type="button" id="pcLinkAdd" class="secondary-btn">Add link</button></div>' +
       '<p class="welcome-description">Links must be public and go straight to the photo. Google Drive and Dropbox share links work.</p>' +
       '<div id="pcItems" class="pc-items"></div>' +
+      '<div class="th-actions"><button type="button" id="pcArrange" class="secondary-btn">Auto arrange photos</button></div>' +
+      '<p class="welcome-description">Auto arrange puts the photos in the order they were taken. Let AI plan it (below) arranges them to fit the story.</p>' +
       '<label>2. Pick a template (optional)</label>' +
       templatePicker() +
       '<p id="pcTplNote" class="welcome-description hidden"></p>' +
@@ -170,7 +172,12 @@ window.PhotoClips = (function () {
     $r("#pcFiles").addEventListener("change", addFiles);
     $r("#pcFiles").addEventListener("input", function () { if (this.files && this.files.length) addFiles(); });
     $r("#pcLinkAdd").addEventListener("click", addLink);
+    $r("#pcItems").addEventListener("click", function (e) {
+      var sm = e.target.closest("summary");
+      if (sm && sm.parentNode.classList.contains("pc-tpick")) fillTransList(sm.parentNode);
+    });
     $r("#pcItems").addEventListener("click", itemClick);
+    $r("#pcArrange").addEventListener("click", autoArrange);
     $r("#pcItems").addEventListener("input", function (e) {
       var inp = e.target.closest(".pc-cap");
       if (inp) { var it = find(+inp.dataset.id); if (it) it.caption = inp.value; }
@@ -184,7 +191,11 @@ window.PhotoClips = (function () {
         else { var list = lists()[n]; if (list) { var c = $r('[data-pick="' + n + '"] .pc-cur'); if (c) c.textContent = byId(list, r.value).name; }
           if (n === "speed") { var sp = byId(M.speeds, r.value); if (sp && sp.seconds) $r("#pcSeconds").value = sp.seconds; } }
       }
-      if (r.classList && r.classList.contains("pc-trans")) { var ti = find(+r.dataset.id); if (ti) ti.transition = r.value; }
+      if (r.name && r.name.indexOf("pc_t_") === 0) {
+        var ti = find(+r.name.slice(5)); if (ti) ti.transition = r.value;
+        var tc = r.closest(".pc-tpick"); if (tc) { tc.querySelector(".pc-cur").textContent = r.value ? transName(r.value) : "Same as default"; tc.open = false; }
+        return;
+      }
       if (r.id === "pcClosing") $r("#pcClosingBox").classList.toggle("hidden", !r.checked);
       updateAll();
     });
@@ -288,7 +299,7 @@ window.PhotoClips = (function () {
       try {
         if (isVideo) {
           if (f.size > 130 * 1024 * 1024) { fnote("A video can be at most 130 MB in a photo clip."); failed++; continue; }
-          st.items.push({ id: ++st.seq, type: "video", file: f, preview: URL.createObjectURL(f), caption: "" });
+          st.items.push({ id: ++st.seq, type: "video", file: f, preview: URL.createObjectURL(f), caption: "", time: f.lastModified || 0 });
         } else {
           var blob;
           try { blob = await shrink(f); }
@@ -297,7 +308,7 @@ window.PhotoClips = (function () {
             if (f.size > 10 * 1024 * 1024) throw e;
             blob = f;
           }
-          st.items.push({ id: ++st.seq, type: "photo", blob: blob, preview: URL.createObjectURL(blob), caption: "" });
+          st.items.push({ id: ++st.seq, type: "photo", blob: blob, preview: URL.createObjectURL(blob), caption: "", time: f.lastModified || 0 });
         }
         added++;
         st.ai = null; fillCaptions(false); paintItems(); updateAll();
@@ -329,14 +340,36 @@ window.PhotoClips = (function () {
     var h = t && t.hints[i];
     return h ? "Photo " + (i + 1) + ": " + h : "Caption (optional)";
   }
+  // The per-photo transition uses the same list style as the main pickers. The long list is only built when it is opened.
+  function transName(id) { for (var i = 0; i < M.transitions.length; i++) if (M.transitions[i].id === id) return M.transitions[i].name; return "Same as default"; }
   function transSelect(it) {
-    var html = '<select class="pc-trans" data-id="' + it.id + '" aria-label="Transition into this photo"><option value="">Transition into this photo: same as default</option>', g = "";
-    M.transitions.forEach(function (x) {
+    return '<details class="clip-edit pc-pick pc-tpick" data-item="' + it.id + '"><summary>Into this photo: <b class="pc-cur">' + esc(it.transition ? transName(it.transition) : "Same as default") + '</b></summary><div class="clip-edit-body pc-list"></div></details>';
+  }
+  function fillTransList(det) {
+    var box = det.querySelector(".pc-list");
+    if (!box || box.firstChild) return;
+    var it = find(+det.dataset.item), cur = it && it.transition || "", name = "pc_t_" + det.dataset.item;
+    var rows = '<label class="pc-opt"><input type="radio" name="' + name + '" value=""' + (cur ? "" : " checked") + '><span><b>Same as default</b><small>Use the transition chosen in the Style section.</small></span></label>';
+    M.transitions.forEach(function (x, k) {
       if (x.id === "mix") return;
-      if (x.group !== g) { if (g) html += "</optgroup>"; g = x.group; html += '<optgroup label="' + esc(g) + '">'; }
-      html += '<option value="' + x.id + '"' + (it.transition === x.id ? " selected" : "") + ">" + esc(x.name) + "</option>";
+      if (x.group && (k === 0 || M.transitions[k - 1].group !== x.group)) rows += '<p class="pc-group">' + esc(x.group) + '</p>';
+      rows += '<label class="pc-opt"><input type="radio" name="' + name + '" value="' + x.id + '"' + (cur === x.id ? " checked" : "") + '><span><b>' + esc(x.name) + '</b><small>' + esc(x.desc) + '</small></span></label>';
     });
-    return html + "</optgroup></select>";
+    box.innerHTML = rows;
+  }
+  // Puts the photos in the order they were taken (photos without a date, such as links, stay at the end)
+  function autoArrange() {
+    if (st.items.length < 2) return fnote("Add at least 2 photos first.");
+    var idx = st.items.map(function (it, i) { return { it: it, i: i }; });
+    idx.sort(function (a, b) {
+      var ta = a.it.time || 0, tb = b.it.time || 0;
+      if (ta && tb) return ta - tb || a.i - b.i;
+      if (ta) return -1; if (tb) return 1; return a.i - b.i;
+    });
+    st.items = idx.map(function (x) { return x.it; }); st.ai = null;
+    paintItems(); updateAll();
+    var dated = st.items.filter(function (it) { return it.time; }).length;
+    fnote(dated ? "Arranged by the time each photo was taken." + (dated < st.items.length ? " Photos from links stay at the end." : "") : "These photos have no date, so the order did not change. Try Let AI plan it.", dated ? "success" : "error");
   }
   function paintItems() {
     $r("#pcItems").innerHTML = st.items.map(function (it, i) {
