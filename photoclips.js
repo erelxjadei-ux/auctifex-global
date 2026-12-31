@@ -124,7 +124,8 @@ window.PhotoClips = (function () {
       picker("motion", "Camera movement and beat", M.motions, "zoomin") +
       picker("effect", "Extra effect", M.effects, "none") +
       picker("speed", "Cut speed", M.speeds, "normal") +
-      '<label for="pcSeconds">Seconds on each photo</label><input id="pcSeconds" type="number" min="0.5" max="8" step="0.1" value="3">' +
+      '<label>Seconds on each photo <b id="pcSecShow" class="pc-sec-show"></b></label><input id="pcSeconds" type="hidden" value="3">' + timeStrip("all", 3) +
+      '<p class="welcome-description">Scroll sideways or tap a time. You can also set a different time for each photo in the list above.</p>' +
       '<label>Photo fit</label><div class="th-sizes"><label class="th-size on"><input type="radio" name="pc_fit" value="fill" checked hidden>Fill the screen</label><label class="th-size"><input type="radio" name="pc_fit" value="fit" hidden>Fit (blurred background)</label></div>' +
       picker("frame", "Frame", M.frames, "none") +
       picker("collage", "Collage", M.collages, "none") +
@@ -200,7 +201,7 @@ window.PhotoClips = (function () {
       if (r.id === "pcClosing") $r("#pcClosingBox").classList.toggle("hidden", !r.checked);
       updateAll();
     });
-    $r("#pcSeconds").addEventListener("input", updateAll);
+    initTimes();
     $r("#pcAI").addEventListener("click", askAI);
     $r("#pcMake").addEventListener("click", makeAll);
     $r("#pcRec").addEventListener("click", toggleRec);
@@ -214,6 +215,7 @@ window.PhotoClips = (function () {
   function open() { refresh(); }
   function refresh() {
     if (!root) return;
+    root.querySelectorAll(".tw").forEach(function (tw) { var on = tw.querySelector(".tw-i.on"); if (on) twCenter(tw, on, false); });
     var b = H.brand();
     root.querySelectorAll(".pc-brand-music").forEach(function (e) { e.classList.toggle("hidden", !b.music); });
     root.querySelectorAll(".pc-brand-logo").forEach(function (e) { e.classList.toggle("hidden", !b.logo); });
@@ -343,6 +345,58 @@ window.PhotoClips = (function () {
   }
   // The per-photo transition uses the same list style as the main pickers. The long list is only built when it is opened.
   function transName(id) { for (var i = 0; i < M.transitions.length; i++) if (M.transitions[i].id === id) return M.transitions[i].name; return "Same as default"; }
+  // ---- Scrollable time strip (replaces typing a number) ----
+  var TIMES = []; for (var tt = 0.5; tt <= 8; tt += 0.5) TIMES.push(tt);
+  function tlabel(v) { return (v % 1 ? v.toFixed(1) : String(v)) + "s"; }
+  function timeStrip(kind, cur, id) {
+    var items = (kind === "item" ? '<button type="button" class="tw-i' + (!cur ? " on" : "") + '" data-v="">Auto</button>' : "") +
+      TIMES.map(function (v) { return '<button type="button" class="tw-i' + (cur === v ? " on" : "") + '" data-v="' + v + '">' + tlabel(v) + '</button>'; }).join("");
+    return '<div class="tw" data-kind="' + kind + '"' + (id ? ' data-id="' + id + '"' : "") + ' role="listbox" aria-label="Seconds">' + items + '</div>';
+  }
+  function twCenter(tw, btn, smooth) {
+    tw._prog = true; clearTimeout(tw._pt);
+    tw.scrollTo({ left: btn.offsetLeft - (tw.clientWidth - btn.offsetWidth) / 2, behavior: smooth ? "smooth" : "auto" });
+    tw._pt = setTimeout(function () { tw._prog = false; }, smooth ? 450 : 120);
+  }
+  function twMark(tw, btn) { tw.querySelectorAll(".tw-i").forEach(function (b) { b.classList.toggle("on", b === btn); }); }
+  function twApply(tw, v) {
+    if (tw.dataset.kind === "all") { setSecValue(v); updateAll(); }
+    else { var it = find(+tw.dataset.id); if (it) it.seconds = v || undefined; updateAll(); }
+  }
+  function twPick(tw, btn, smooth) {
+    if (btn.classList.contains("on") && !smooth) return;
+    twMark(tw, btn); twCenter(tw, btn, smooth);
+    twApply(tw, btn.dataset.v === "" ? 0 : parseFloat(btn.dataset.v));
+  }
+  function twSync(tw, v) {
+    var btns = tw.querySelectorAll(".tw-i"), best = null, bd = Infinity;
+    if (!v && tw.dataset.kind === "item") best = btns[0];
+    else btns.forEach(function (b) { if (b.dataset.v === "") return; var d = Math.abs(parseFloat(b.dataset.v) - v); if (d < bd) { bd = d; best = b; } });
+    if (best) { twMark(tw, best); twCenter(tw, best, false); }
+  }
+  function setSecValue(v) {
+    var el = $r("#pcSeconds"); if (!el) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(v));
+    var sh = $r("#pcSecShow"); if (sh) sh.textContent = tlabel(parseFloat(v) || 3);
+  }
+  function initTimes() {
+    var el = $r("#pcSeconds"); if (!el || el._tw) return; el._tw = true;
+    var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    Object.defineProperty(el, "value", { configurable: true,
+      get: function () { return desc.get.call(el); },
+      set: function (v) { desc.set.call(el, v); var sh = $r("#pcSecShow"); if (sh) sh.textContent = tlabel(parseFloat(v) || 3); var tw = root.querySelector('.tw[data-kind="all"]'); if (tw) twSync(tw, parseFloat(v) || 3); } });
+    el.value = el.value;
+    root.addEventListener("click", function (e) { var b = e.target.closest(".tw-i"); if (b) twPick(b.parentNode, b, true); });
+    root.addEventListener("scroll", function (e) {
+      var tw = e.target; if (!tw.classList || !tw.classList.contains("tw") || tw._prog) return;
+      clearTimeout(tw._st);
+      tw._st = setTimeout(function () {
+        var mid = tw.scrollLeft + tw.clientWidth / 2, best = null, bd = Infinity;
+        tw.querySelectorAll(".tw-i").forEach(function (b) { var d = Math.abs(b.offsetLeft + b.offsetWidth / 2 - mid); if (d < bd) { bd = d; best = b; } });
+        if (best && !best.classList.contains("on")) { twMark(tw, best); twApply(tw, best.dataset.v === "" ? 0 : parseFloat(best.dataset.v)); }
+      }, 120);
+    }, true);
+  }
   function transSelect(it) {
     return '<details class="clip-edit pc-pick pc-tpick" data-item="' + it.id + '"><summary>Into this photo: <b class="pc-cur">' + esc(it.transition ? transName(it.transition) : "Same as default") + '</b></summary><div class="clip-edit-body pc-list"></div></details>';
   }
@@ -418,8 +472,10 @@ window.PhotoClips = (function () {
         '<div class="pc-item-body"><b>' + (i + 1) + (it.type === "video" ? " · video" : "") + '</b>' +
         '<input class="pc-cap" data-id="' + it.id + '" type="text" maxlength="90" placeholder="' + esc(slotHint(i)) + '" value="' + esc(it.caption || "") + '" autocomplete="off">' +
         (i > 0 ? transSelect(it) : '') +
+        '<div class="pc-time"><span>Time on this ' + (it.type === "video" ? "video" : "photo") + '</span>' + timeStrip("item", it.seconds || 0, it.id) + '</div>' +
         '<div class="pc-btns"><button type="button" class="secondary-btn pc-up" aria-label="Move up">↑</button><button type="button" class="secondary-btn pc-down" aria-label="Move down">↓</button><button type="button" class="secondary-btn pc-del" aria-label="Remove">✕</button></div></div></div>';
     }).join("");
+    root.querySelectorAll('.tw[data-kind="item"]').forEach(function (tw) { var it = find(+tw.dataset.id); twSync(tw, it && it.seconds || 0); });
   }
   function itemClick(e) {
     var row = e.target.closest(".pc-item");
@@ -436,7 +492,8 @@ window.PhotoClips = (function () {
   function sizes() { return Array.prototype.map.call(root.querySelectorAll(".pc-size:checked"), function (c) { return c.value; }); }
   function total() {
     var sec = Math.max(MIN_SEC, Math.min(8, parseFloat($r("#pcSeconds").value) || 3));
-    return st.items.length * sec + ($r("#pcClosing").checked ? CLOSING : 0);
+    var sum = st.items.reduce(function (t, it) { return t + Math.max(MIN_SEC, Math.min(8, it.seconds || sec)); }, 0);
+    return sum + ($r("#pcClosing").checked ? CLOSING : 0);
   }
   function updateAll() {
     var n = sizes().length, len = Math.round(total());
