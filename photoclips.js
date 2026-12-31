@@ -252,8 +252,8 @@ window.PhotoClips = (function () {
   }
   async function shrink(file) {
     var bmp;
-    try { bmp = await within(8000, openImage(file)); }
-    catch (e) { bmp = await within(8000, createImageBitmap(file)); }
+    try { bmp = await within(25000, openImage(file)); }
+    catch (e) { bmp = await within(25000, createImageBitmap(file)); }
     var w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight, k = Math.min(1, SHRINK / Math.max(w, h));
     var c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
@@ -268,11 +268,11 @@ window.PhotoClips = (function () {
   async function addFiles() {
     if (adding) return;
     adding = true;
-    try { await addFilesNow(); } finally { adding = false; lastRun = Date.now(); }
+    try { await addFilesNow(); } finally { adding = false; lastRun = Date.now(); try { $r("#pcFiles").value = ""; } catch (e) { /* ignore */ } }
   }
   async function addFilesNow() {
     var input = $r("#pcFiles"), files = Array.prototype.slice.call(input.files || []);
-    input.value = "";
+    // Do not clear the picker yet: on iPhones the chosen files can stop being readable once it is cleared. It is cleared when we are done.
     if (!files.length) {
       // Some phones fire the event twice; the second one is empty. Ignore it when photos are already in.
       if (st.items.length >= MAX_ITEMS) { fnote("You already have " + MAX_ITEMS + " photos. Remove one to add another."); return; }
