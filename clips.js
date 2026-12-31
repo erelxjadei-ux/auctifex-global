@@ -263,14 +263,52 @@ window.Clips = (function () {
         }).join("") +
         '<div class="th-actions"><button type="button" class="secondary-btn clip-sec-go">' + go + "</button></div>";
     } else {
-      body += '<p class="welcome-description">No section list was made for this video, but you can still type your own times below.</p>';
+      body += '<p class="welcome-description">No section list was made for this video, but you can still choose your own times below.</p>';
     }
-    body += '<p class="th-kicker">Or type your own section</p>' +
-      '<p class="welcome-description">Enter the start and end time, like 1:30 and 2:45 (or just seconds). A part can be 3 seconds to 3 minutes long. No extra credits are used.</p>' +
-      '<div class="clip-trim"><input type="text" id="clipsOwnFrom" inputmode="numeric" placeholder="From (1:30)" autocomplete="off"> <input type="text" id="clipsOwnTo" inputmode="numeric" placeholder="To (2:45)" autocomplete="off"></div>' +
+    body += '<p class="th-kicker">Or choose your own section</p>' +
+      '<p class="welcome-description">Pick the start and end time. A part can be 3 seconds to 3 minutes long. No extra credits are used.</p>' +
+      '<p class="welcome-description">Scroll each column up or down to set the minutes and seconds.</p>' +
+      '<div class="vw-row">' + wheelGroup("clipsOwnFrom", "From", 0) + '<div class="vw-mid"><span>Length</span><b id="clipsOwnLen"></b></div>' + wheelGroup("clipsOwnTo", "To", 30) + '</div>' +
       '<input type="text" id="clipsOwnNote" maxlength="70" placeholder="Short note about it (optional)" autocomplete="off">' +
       '<div class="th-actions"><button type="button" class="secondary-btn clip-own-go">' + (isReel() ? "Add this part to my own reel" : "Add this as a clip") + "</button></div>";
     box.innerHTML = '<details class="clip-edit" open><summary>Choose your own sections' + (list.length ? " (" + list.length + " suggested)" : "") + '</summary><div class="clip-edit-body">' + body + "</div></details>";
+    vwInit();
+  }
+
+  // ---- Scroll wheels for minutes and seconds (replace typing times) ----
+  var VW_H = 40;
+  function wheelCol(unit, count, cur) {
+    var h = "";
+    for (var i = 0; i < count; i++) h += '<div class="vw-i' + (i === cur ? " on" : "") + '">' + (unit === "s" ? String(i).padStart(2, "0") : i) + "</div>";
+    return '<div class="vw" data-u="' + unit + '" data-n="' + count + '" data-cur="' + cur + '">' + h + "</div>";
+  }
+  function wheelGroup(id, label, startSec) {
+    var maxM = state.duration ? Math.min(180, Math.floor(state.duration / 60)) : 180;
+    return '<div class="vw-group"><span class="vw-label">' + label + '</span><div class="vw-cols">' + wheelCol("m", maxM + 1, Math.floor(startSec / 60)) + '<b>:</b>' + wheelCol("s", 60, startSec % 60) + '</div><input type="hidden" id="' + id + '" value="' + mmss(startSec) + '"></div>';
+  }
+  function vwValue(col) { return Math.max(0, Math.min(+col.dataset.n - 1, Math.round(col.scrollTop / VW_H))); }
+  function vwMark(col, i) { col.querySelectorAll(".vw-i").forEach(function (e, k) { e.classList.toggle("on", k === i); }); }
+  function vwSync() {
+    var box = $("clipsSections"), out = {};
+    ["clipsOwnFrom", "clipsOwnTo"].forEach(function (id) {
+      var inp = $(id); if (!inp) return;
+      var cols = inp.parentNode.querySelectorAll(".vw"), m = vwValue(cols[0]), sc = vwValue(cols[1]);
+      inp.value = m + ":" + String(sc).padStart(2, "0"); out[id] = m * 60 + sc;
+    });
+    var len = $("clipsOwnLen"); if (!len || out.clipsOwnFrom == null) return;
+    var d = out.clipsOwnTo - out.clipsOwnFrom;
+    len.textContent = d < 3 ? "too short" : d > 180 ? "too long" : (d >= 60 ? Math.floor(d / 60) + " min " + (d % 60) + " s" : d + " s");
+    len.classList.toggle("bad", d < 3 || d > 180);
+  }
+  function vwInit() {
+    var box = $("clipsSections"); if (!box) return;
+    box.querySelectorAll(".vw").forEach(function (col) { col.scrollTop = (+col.dataset.cur || 0) * VW_H; });
+    vwSync();
+  }
+  function vwScroll(e) {
+    var col = e.target; if (!col.classList || !col.classList.contains("vw")) return;
+    vwMark(col, vwValue(col)); col.dataset.cur = vwValue(col);
+    clearTimeout(col._t); col._t = setTimeout(vwSync, 60); vwSync();
   }
 
   function parseTime(v) {
@@ -306,7 +344,7 @@ window.Clips = (function () {
       refreshEdits(); syncBrandRows(); updateMoreBox();
       showMessage(msg, "Your section was added as a clip. Tap Make clip on it.", "success");
     }
-    $("clipsOwnFrom").value = ""; $("clipsOwnTo").value = ""; $("clipsOwnNote").value = "";
+    $("clipsOwnNote").value = "";
   }
 
   function pickedSections() {
@@ -614,6 +652,9 @@ window.Clips = (function () {
     });
     $("clipsFind").addEventListener("click", find);
     $("clipsMore").addEventListener("click", findMore);
+    $("clipsSections").addEventListener("scroll", vwScroll, true);
+    $("clipsSections").addEventListener("toggle", function (e) { if (e.target.open) vwInit(); }, true);
+    $("clipsSections").addEventListener("click", function (e) { var it = e.target.closest(".vw-i"); if (it) { var c = it.parentNode; c.scrollTo({ top: Array.prototype.indexOf.call(c.children, it) * VW_H, behavior: "smooth" }); } });
     $("clipsSections").addEventListener("click", function (e) { if (e.target.closest(".clip-sec-go")) useSections(); else if (e.target.closest(".clip-own-go")) useOwn(); });
     $("clipsLogoFile").addEventListener("change", function () { brandUpload("logo"); });
     $("clipsMusicFile").addEventListener("change", function () { brandUpload("music"); });
