@@ -355,27 +355,35 @@ window.Clips = (function () {
   var BRAND_ROWS = '<label class="th-check clip-brand-logo hidden"><input type="checkbox" class="clip-logo" checked> Add my logo</label>' +
     '<label class="th-check clip-brand-music hidden"><input type="checkbox" class="clip-music" checked> Add my music</label>';
 
-  // W.F 114: look, camera effect and transition for video clips. Same menus as Photo clips (only effects that work on video).
+  // W.F 114 and 126: look, camera effect, transition, opening, ending and a moment effect for video clips. Same menus as Photo clips (only what works on video).
   function styleHtml(i) {
     var M = window.FXMENU;
     if (!M) return "";
     function pick(kind, title, list, none) {
       var rows = '<label class="pc-opt"><input type="radio" name="vs_' + kind + '_' + i + '" value="" checked><span><b>' + none[0] + '</b><small>' + none[1] + '</small></span></label>' +
-        list.map(function (x) { return '<label class="pc-opt"><input type="radio" name="vs_' + kind + '_' + i + '" value="' + x.id + '"><span><b>' + esc(x.name) + '</b><small>' + esc(x.desc) + '</small></span></label>'; }).join("");
+        list.map(function (x, k) {
+          var head = x.group && (k === 0 || list[k - 1].group !== x.group) ? '<p class="pc-group">' + esc(x.group) + '</p>' : "";
+          return head + '<label class="pc-opt"><input type="radio" name="vs_' + kind + '_' + i + '" value="' + x.id + '"><span><b>' + esc(x.name) + '</b><small>' + esc(x.desc) + '</small></span></label>';
+        }).join("");
       return '<details class="clip-edit pc-pick vs-pick"><summary>' + title + ': <b class="pc-cur">' + none[0] + '</b></summary><div class="clip-edit-body pc-list">' + rows + '</div></details>';
     }
     return '<details class="clip-edit"><summary>Style and effects (optional)</summary><div class="clip-edit-body">' +
       pick("look", "Look", M.looks, ["No look", "Keep the original colours."]) +
       '<label>Look strength</label><select class="vs-strength"><option value="light">Light</option><option value="normal" selected>Normal</option><option value="strong">Strong</option></select>' +
-      pick("motion", "Camera effect", M.motions.filter(function (x) { return x.video && x.id !== "none"; }), ["No effect", "Leave the picture as it is."]) +
-      pick("transition", isReel() ? "Transition between parts" : "Fade in and out", M.transitions.filter(function (x) { return x.id !== "cut"; }), [isReel() ? "Cut (no transition)" : "None", isReel() ? "Join the parts with a plain cut." : "Start and end with no fade."]) +
+      pick("motion", "Camera movement and beat", M.motions.filter(function (x) { return x.video && x.id !== "none" && x.id !== "auto"; }), ["No movement", "Leave the picture as it is."]) +
+      pick("effect", "Extra effect", M.effects.filter(function (x) { return x.id !== "none"; }), ["No extra effect", "Nothing added on top."]) +
+      pick("vfx", "Moment effect", M.videoFx.filter(function (x) { return x.id !== "none"; }), ["None", "Play the video as it is."]) +
+      (isReel() ? pick("transition", "Transition between parts", M.transitions.filter(function (x) { return x.id !== "cut" && x.id !== "mix"; }), ["Cut (no transition)", "Join the parts with a plain cut."]) : "") +
+      pick("opening", "Opening (first moment)", M.openings.filter(function (x) { return x.id !== "none"; }), ["None", "Start with no opening effect."]) +
+      pick("ending", "Ending (last moment)", M.endings.filter(function (x) { return x.id !== "none"; }), ["None", "End with no ending effect."]) +
+      '<label class="th-check"><input type="checkbox" class="vs-musicstart"> Start my music from the beginning (otherwise its best part is used)</label>' +
       '<p class="welcome-description">No extra credits. Effects can make the clip take a little longer.</p></div></details>';
   }
   function styleOf(card) {
     function v(kind) { var r = card.querySelector('input[name^="vs_' + kind + '_"]:checked'); return r ? r.value : ""; }
-    var el = card.querySelector(".vs-strength");
-    var st = { look: v("look"), motion: v("motion"), transition: v("transition"), strength: el ? el.value : "normal" };
-    return st.look || st.motion || st.transition ? st : undefined;
+    var el = card.querySelector(".vs-strength"), ms = card.querySelector(".vs-musicstart");
+    var st = { look: v("look"), motion: v("motion"), effect: v("effect"), vfx: v("vfx"), transition: v("transition"), opening: v("opening"), ending: v("ending"), strength: el ? el.value : "normal", musicStart: ms && ms.checked ? "start" : "" };
+    return st.look || st.motion || st.effect || st.vfx || st.transition || st.opening || st.ending || st.musicStart ? st : undefined;
   }
 
   function reelHtml(r, i) {

@@ -1,42 +1,43 @@
 // AUCTIFEX Photo clips (W.F 110 to 113): turn photos (and short videos) into a styled clip.
 // Uses helpers from clips.js and globals from app.js: $, showMessage, toast, go, currentBusiness, currentUser.
 window.PhotoClips = (function () {
-  var MAX_ITEMS = 20, MAX_SECONDS = 65, CLOSING = 3.5, SHRINK = 1280;
-  var M = window.FXMENU || { looks: [], transitions: [], motions: [], captionStyles: [], captionPos: [], sizes: [] };
+  var MAX_ITEMS = 20, MAX_SECONDS = 65, CLOSING = 3.5, SHRINK = 1280, MIN_SEC = 0.5;
+  var M = window.FXMENU || { looks: [], transitions: [], motions: [], effects: [], openings: [], endings: [], captionStyles: [], captionAnims: [], frames: [], counters: [], collages: [], speeds: [], captionPos: [], sizes: [] };
+  var ALIAS = { fadeblack: "dipblack", zoomin: "zoomblur", pastel: "dream", bright: "fresh", cool: "cinematic", noir: "bw" };
   var H = null, root = null;
   var st = { tpl: "", items: [], seq: 0, ai: null, voice: null, rec: null, busy: false, results: [] };
 
   // Templates are formats, like CapCut's: a number of photos, a length, a pace, a look and text. Everything stays editable.
   // hints = what goes in each slot; caps = starting captions (empty = none).
   var TEMPLATES = {
-    quick: { name: "Quick cuts", group: "TikTok, Reels and Shorts", size: "vertical", n: 8, seconds: 1.5, look: "vivid", strength: "normal", transition: "slideleft", motion: "handheld", captionStyle: "loud", captionPos: "middle", title: "Watch this", closing: "Follow for more", showClosing: true,
+    quick: { name: "Quick cuts", group: "TikTok, Reels and Shorts", size: "vertical", n: 8, seconds: 1.5, look: "vivid", strength: "normal", transition: "whip", motion: "handheld", effect: "rgbsplit", opening: "flash", anim: "pop", captionStyle: "loud", captionPos: "middle", title: "Watch this", closing: "Follow for more", showClosing: true,
       summary: "Fast, punchy cuts with a hook title. Made for people who scroll quickly.",
       desc: "Fast, energetic quick cuts with a strong hook for TikTok and Reels.", hints: ["Your best shot (the hook)"], caps: [] },
-    dump: { name: "Photo dump", group: "TikTok, Reels and Shorts", size: "vertical", n: 10, seconds: 2, look: "polaroid", strength: "normal", transition: "cut", motion: "none", captionStyle: "clean", captionPos: "bottom", title: "", closing: "", showClosing: false,
+    dump: { name: "Photo dump", group: "TikTok, Reels and Shorts", size: "vertical", n: 10, seconds: 2, look: "polaroid", strength: "normal", transition: "cut", motion: "none", frame: "polaroid", anim: "fade", captionStyle: "clean", captionPos: "bottom", title: "", closing: "", showClosing: false,
       summary: "A relaxed, real-life mix of photos with a retro film look and no text.",
       desc: "A casual, authentic photo dump with a retro film feel.", hints: [], caps: [] },
-    top5: { name: "Top 5 countdown", group: "TikTok, Reels and Shorts", size: "vertical", n: 5, seconds: 4, look: "bright", strength: "normal", transition: "slideup", motion: "zoomin", captionStyle: "loud", captionPos: "middle", title: "Top 5", closing: "Follow for more lists", showClosing: true,
+    top5: { name: "Top 5 countdown", group: "TikTok, Reels and Shorts", size: "vertical", n: 5, seconds: 4, look: "fresh", strength: "normal", transition: "flash", motion: "zoomin", anim: "pop", counter: "number", captionStyle: "loud", captionPos: "middle", title: "Top 5", closing: "Follow for more lists", showClosing: true,
       summary: "Counts down from 5 to 1 with big numbers on each photo. Number 1 is your best.",
       desc: "A top 5 countdown list, from number 5 to the best one at number 1.", hints: ["Number 5", "Number 4", "Number 3", "Number 2", "Number 1 (the best)"], caps: ["5", "4", "3", "2", "1"] },
-    ba: { name: "Before and after", group: "TikTok, Reels and Shorts", size: "vertical", n: 4, seconds: 2.5, look: "vivid", strength: "normal", transition: "wipe", motion: "zoomin", captionStyle: "boxed", captionPos: "bottom", title: "", closing: "Book yours today", showClosing: true,
+    ba: { name: "Before and after", group: "TikTok, Reels and Shorts", size: "vertical", n: 4, seconds: 2.5, look: "vivid", strength: "normal", transition: "wipe", motion: "zoomin", collage: "ba", anim: "slide", captionStyle: "boxed", captionPos: "bottom", title: "", closing: "Book yours today", showClosing: true,
       summary: "Shows a change: the first photos are before, the last are after. Best for makeovers and repairs.",
       desc: "A before and after transformation. The first photos show before, the last show after.", hints: ["Before", "Before (another angle)", "After", "After (another angle)"], caps: ["Before", "Before", "After", "After"] },
     steps: { name: "Step by step", group: "TikTok, Reels and Shorts", size: "vertical", n: 4, seconds: 4, look: "fresh", strength: "light", transition: "slideleft", motion: "zoomin", captionStyle: "clean", captionPos: "bottom", title: "How it works", closing: "Get started today", showClosing: true,
       summary: "Teaches or explains in steps. Each photo is one step with a number.",
       desc: "A simple how-it-works guide, one clear step per photo.", hints: ["Step 1", "Step 2", "Step 3", "The result"], caps: ["Step 1", "Step 2", "Step 3", "Done!"] },
-    promo: { name: "Product promo", group: "TikTok, Reels and Shorts", size: "vertical", n: 5, seconds: 3, look: "bright", strength: "normal", transition: "zoomin", motion: "zoomin", captionStyle: "loud", captionPos: "bottom", title: "", closing: "DM or call to order", showClosing: true,
+    promo: { name: "Product promo", group: "TikTok, Reels and Shorts", size: "vertical", n: 5, seconds: 3, look: "fresh", strength: "normal", transition: "zoomblur", motion: "zoomin", captionStyle: "loud", captionPos: "bottom", title: "", closing: "DM or call to order", showClosing: true,
       summary: "Sells a product: a hook, close-ups, the price and a clear call to order.",
       desc: "A product promo that shows the product, its best features, the price and a call to order.", hints: ["The product (the hook)", "A close-up", "In use", "Happy customer or result", "Price or offer"], caps: ["New arrival", "Best quality", "", "", "Order today"] },
-    cinema: { name: "Cinematic story", group: "TikTok, Reels and Shorts", size: "vertical", n: 6, seconds: 4, look: "cinematic", strength: "normal", transition: "fadeblack", motion: "zoomout", captionStyle: "elegant", captionPos: "bottom", title: "Our story", closing: "", showClosing: true,
+    cinema: { name: "Cinematic story", group: "TikTok, Reels and Shorts", size: "vertical", n: 6, seconds: 4, look: "cinematic", strength: "normal", transition: "dipblack", motion: "zoomout", effect: "bars", opening: "fadeblack", ending: "fadeblack", anim: "type", captionStyle: "elegant", captionPos: "bottom", title: "Our story", closing: "", showClosing: true,
       summary: "Slow, moody and emotional, like a short film. Good for brand stories and recaps.",
       desc: "A slow, cinematic short story told in photos with a moody film look.", hints: ["Opening scene", "", "", "", "", "Final moment"], caps: [] },
-    bday: { name: "Birthday", group: "Occasions", size: "vertical", n: 8, seconds: 2.5, look: "vivid", strength: "normal", transition: "mix", motion: "auto", captionStyle: "bold", captionPos: "bottom", title: "Happy Birthday", closing: "Cheers to another year", showClosing: true,
+    bday: { name: "Birthday", group: "Occasions", size: "vertical", n: 8, seconds: 2.5, look: "vivid", strength: "normal", transition: "mix", motion: "auto", effect: "flicker", opening: "flash", anim: "pop", captionStyle: "bold", captionPos: "bottom", title: "Happy Birthday", closing: "Cheers to another year", showClosing: true,
       summary: "Colourful and joyful. A happy birthday message to share with friends and family.",
       desc: "A fun, joyful birthday celebration.", hints: ["The birthday person"], caps: [] },
-    wedding: { name: "Wedding or love story", group: "Occasions", size: "vertical", n: 8, seconds: 3.5, look: "dream", strength: "normal", transition: "dissolve", motion: "drift", captionStyle: "elegant", captionPos: "bottom", title: "Our love story", closing: "Forever starts here", showClosing: true,
+    wedding: { name: "Wedding or love story", group: "Occasions", size: "vertical", n: 8, seconds: 3.5, look: "dream", strength: "normal", transition: "glowfade", motion: "drift", effect: "glow", captionStyle: "elegant", captionPos: "bottom", title: "Our love story", closing: "Forever starts here", showClosing: true,
       summary: "Soft, dreamy and romantic with slow dissolves. For weddings, engagements and couples.",
       desc: "A romantic wedding or love story, soft and emotional.", hints: ["First meeting or first photo"], caps: [] },
-    event: { name: "Event recap", group: "Occasions", size: "vertical", n: 10, seconds: 2.5, look: "cool", strength: "normal", transition: "mix", motion: "auto", captionStyle: "bold", captionPos: "bottom", title: "Event recap", closing: "See you next time", showClosing: true,
+    event: { name: "Event recap", group: "Occasions", size: "vertical", n: 10, seconds: 2.5, look: "cinematic", strength: "normal", transition: "mix", motion: "auto", captionStyle: "bold", captionPos: "bottom", title: "Event recap", closing: "See you next time", showClosing: true,
       summary: "Highlights from an event with quick mixed cuts. Put the date and place on the first photo.",
       desc: "A lively recap of an event with the best moments.", hints: ["Date and place"], caps: [] },
     feed: { name: "Feed post (square)", group: "Other sizes", size: "square", n: 6, seconds: 3, look: "fresh", strength: "light", transition: "fade", motion: "zoomin", captionStyle: "clean", captionPos: "bottom", title: "", closing: "Follow us for more", showClosing: true,
@@ -76,17 +77,20 @@ window.PhotoClips = (function () {
   function picker(name, title, list, current) {
     var cur = byId(list, current);
     return '<details class="clip-edit pc-pick" data-pick="' + name + '"><summary>' + esc(title) + ': <b class="pc-cur">' + esc(cur.name) + '</b></summary><div class="clip-edit-body pc-list">' +
-      list.map(function (x) {
-        return '<label class="pc-opt"><input type="radio" name="pc_' + name + '" value="' + x.id + '"' + (x.id === current ? " checked" : "") + '><span><b>' + esc(x.name) + '</b><small>' + esc(x.desc) + '</small></span></label>';
+      list.map(function (x, k) {
+        var head = x.group && (k === 0 || list[k - 1].group !== x.group) ? '<p class="pc-group">' + esc(x.group) + '</p>' : "";
+        return head + '<label class="pc-opt"><input type="radio" name="pc_' + name + '" value="' + x.id + '"' + (x.id === current ? " checked" : "") + '><span><b>' + esc(x.name) + '</b><small>' + esc(x.desc) + '</small></span></label>';
       }).join("") + '</div></details>';
   }
   function val(name) { var r = $r('input[name="pc_' + name + '"]:checked'); return r ? r.value : ""; }
+  function lists() { return { look: M.looks, transition: M.transitions, motion: M.motions, effect: M.effects, opening: M.openings, ending: M.endings, cstyle: M.captionStyles, anim: M.captionAnims, frame: M.frames, counter: M.counters, collage: M.collages, speed: M.speeds }; }
   function setPick(name, id) {
+    id = ALIAS[id] || id;
     var r = $r('input[name="pc_' + name + '"][value="' + id + '"]');
     if (!r) return;
     r.checked = true;
-    var list = { look: M.looks, transition: M.transitions, motion: M.motions, cstyle: M.captionStyles }[name];
-    $r('[data-pick="' + name + '"] .pc-cur').textContent = byId(list, id).name;
+    var c = $r('[data-pick="' + name + '"] .pc-cur');
+    if (c) c.textContent = byId(lists()[name], id).name;
   }
 
   function mount(box, helpers) {
@@ -109,16 +113,27 @@ window.PhotoClips = (function () {
       '<div class="th-actions"><button type="button" id="pcAI" class="secondary-btn">Let AI plan it · +1 credit</button></div>' +
       '<p id="pcAINote" class="welcome-description">AI looks at your photos and your description, puts them in order, writes short captions and picks a style. You can change anything. It only uses the styles in the menus below.</p>' +
       '<label>3. Style</label>' +
-      picker("look", "Look", M.looks, "bright") +
+      picker("look", "Look", M.looks, "fresh") +
       '<label for="pcStrength">Look strength</label><select id="pcStrength"><option value="light">Light</option><option value="normal" selected>Normal</option><option value="strong">Strong</option></select>' +
-      picker("transition", "Transition", M.transitions, "fade") +
-      picker("motion", "Photo motion", M.motions, "zoomin") +
-      '<label for="pcSeconds">Seconds on each photo</label><input id="pcSeconds" type="number" min="1.5" max="8" step="0.5" value="3">' +
-      '<label>Photo fit</label><div class="th-sizes"><label class="th-size on"><input type="radio" name="pc_fit" value="fill" checked hidden>Fill the screen</label><label class="th-size"><input type="radio" name="pc_fit" value="fit" hidden>Show whole photo</label></div>' +
+      picker("transition", "Transition between photos", M.transitions, "fade") +
+      '<p class="welcome-description">You can also pick a different transition for each photo in the list above.</p>' +
+      picker("opening", "Opening (first moment)", M.openings, "fadeblack") +
+      picker("ending", "Ending (last moment)", M.endings, "fadeblack") +
+      picker("motion", "Camera movement and beat", M.motions, "zoomin") +
+      picker("effect", "Extra effect", M.effects, "none") +
+      picker("speed", "Cut speed", M.speeds, "normal") +
+      '<label for="pcSeconds">Seconds on each photo</label><input id="pcSeconds" type="number" min="0.5" max="8" step="0.1" value="3">' +
+      '<label>Photo fit</label><div class="th-sizes"><label class="th-size on"><input type="radio" name="pc_fit" value="fill" checked hidden>Fill the screen</label><label class="th-size"><input type="radio" name="pc_fit" value="fit" hidden>Fit (blurred background)</label></div>' +
+      picker("frame", "Frame", M.frames, "none") +
+      picker("collage", "Collage", M.collages, "none") +
+      picker("counter", "Counter", M.counters, "none") +
       '<label>4. Text</label>' +
       '<input id="pcTitle" type="text" maxlength="70" placeholder="Opening title (optional)" autocomplete="off">' +
       picker("cstyle", "Caption style", M.captionStyles, "bold") +
+      picker("anim", "Text animation", M.captionAnims, "fade") +
       '<label for="pcCapPos">Caption position</label><select id="pcCapPos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select>' +
+      '<input id="pcTagText" type="text" maxlength="22" placeholder="Corner tag, e.g. NEW or a price (optional)" autocomplete="off">' +
+      '<label for="pcTagPos">Corner tag position</label><select id="pcTagPos"><option value="tr">Top right</option><option value="tl">Top left</option><option value="br">Bottom right</option><option value="bl">Bottom left</option></select>' +
       '<label class="th-check"><input id="pcClosing" type="checkbox" checked> Add a closing card (about 3.5 seconds)</label>' +
       '<div id="pcClosingBox"><input id="pcCName" type="text" maxlength="60" placeholder="Business name" value="' + esc(biz.name || "") + '" autocomplete="off">' +
       '<input id="pcCLine" type="text" maxlength="80" placeholder="Call to action, e.g. Order today" autocomplete="off">' +
@@ -126,6 +141,8 @@ window.PhotoClips = (function () {
       '<label>5. Sound and logo</label>' +
       '<label class="th-check pc-brand-music hidden"><input id="pcMusic" type="checkbox" checked> Add my saved music</label>' +
       '<label class="th-check pc-brand-logo hidden"><input id="pcLogo" type="checkbox" checked> Add my saved logo</label>' +
+      '<label class="th-check"><input id="pcMusicStart" type="checkbox"> Start the music from the beginning (otherwise the best part is used when it is longer than the clip)</label>' +
+      '<label class="th-check"><input id="pcSounds" type="checkbox"> Add a whoosh or hit sound on each cut</label>' +
       '<p class="welcome-description pc-brand-none hidden">Save a logo or music under "Your logo and music" further down.</p>' +
       '<details class="clip-edit"><summary>Record a voiceover (optional)</summary><div class="clip-edit-body">' +
       '<div class="th-actions"><button type="button" id="pcRec" class="secondary-btn">Start recording</button><button type="button" id="pcRecClear" class="secondary-btn hidden">Remove recording</button></div>' +
@@ -164,8 +181,10 @@ window.PhotoClips = (function () {
         var n = r.name.slice(3);
         if (n === "tpl") { var cur = $r('[data-pick="tpl"] .pc-cur'); if (cur) cur.textContent = r.value ? TEMPLATES[r.value].name : "No template"; applyTemplate(r.value); }
         else if (n === "fit") root.querySelectorAll('input[name="pc_fit"]').forEach(function (x) { x.parentNode.classList.toggle("on", x.checked); });
-        else { var list = { look: M.looks, transition: M.transitions, motion: M.motions, cstyle: M.captionStyles }[n]; if (list) { var c = $r('[data-pick="' + n + '"] .pc-cur'); if (c) c.textContent = byId(list, r.value).name; } }
+        else { var list = lists()[n]; if (list) { var c = $r('[data-pick="' + n + '"] .pc-cur'); if (c) c.textContent = byId(list, r.value).name; }
+          if (n === "speed") { var sp = byId(M.speeds, r.value); if (sp && sp.seconds) $r("#pcSeconds").value = sp.seconds; } }
       }
+      if (r.classList && r.classList.contains("pc-trans")) { var ti = find(+r.dataset.id); if (ti) ti.transition = r.value; }
       if (r.id === "pcClosing") $r("#pcClosingBox").classList.toggle("hidden", !r.checked);
       updateAll();
     });
@@ -200,6 +219,9 @@ window.PhotoClips = (function () {
     st.tpl = t ? k : "";
     if (!t) { paintItems(); updateAll(); return; }
     setPick("look", t.look); setPick("transition", t.transition); setPick("motion", t.motion); setPick("cstyle", t.captionStyle);
+    setPick("effect", t.effect || "none"); setPick("opening", t.opening || "fadeblack"); setPick("ending", t.ending || "fadeblack"); setPick("anim", t.anim || "fade");
+    setPick("frame", t.frame || "none"); setPick("collage", t.collage || "none"); setPick("counter", t.counter || "none"); setPick("speed", "normal");
+    st.items.forEach(function (it) { it.transition = ""; });
     $r("#pcStrength").value = t.strength; $r("#pcCapPos").value = t.captionPos; $r("#pcSeconds").value = t.seconds;
     $r("#pcDesc").value = t.desc; $r("#pcTitle").value = t.title; $r("#pcCLine").value = t.closing;
     $r("#pcClosing").checked = t.showClosing; $r("#pcClosingBox").classList.toggle("hidden", !t.showClosing);
@@ -307,12 +329,22 @@ window.PhotoClips = (function () {
     var h = t && t.hints[i];
     return h ? "Photo " + (i + 1) + ": " + h : "Caption (optional)";
   }
+  function transSelect(it) {
+    var html = '<select class="pc-trans" data-id="' + it.id + '" aria-label="Transition into this photo"><option value="">Transition into this photo: same as default</option>', g = "";
+    M.transitions.forEach(function (x) {
+      if (x.id === "mix") return;
+      if (x.group !== g) { if (g) html += "</optgroup>"; g = x.group; html += '<optgroup label="' + esc(g) + '">'; }
+      html += '<option value="' + x.id + '"' + (it.transition === x.id ? " selected" : "") + ">" + esc(x.name) + "</option>";
+    });
+    return html + "</optgroup></select>";
+  }
   function paintItems() {
     $r("#pcItems").innerHTML = st.items.map(function (it, i) {
       return '<div class="pc-item" data-id="' + it.id + '">' +
         (it.type === "video" ? '<video src="' + it.preview + '#t=0.3" muted playsinline preload="metadata"></video>' : '<img alt="Photo ' + (i + 1) + '" src="' + it.preview + '">') +
         '<div class="pc-item-body"><b>' + (i + 1) + (it.type === "video" ? " · video" : "") + '</b>' +
         '<input class="pc-cap" data-id="' + it.id + '" type="text" maxlength="90" placeholder="' + esc(slotHint(i)) + '" value="' + esc(it.caption || "") + '" autocomplete="off">' +
+        (i > 0 ? transSelect(it) : '') +
         '<div class="pc-btns"><button type="button" class="secondary-btn pc-up" aria-label="Move up">↑</button><button type="button" class="secondary-btn pc-down" aria-label="Move down">↓</button><button type="button" class="secondary-btn pc-del" aria-label="Remove">✕</button></div></div></div>';
     }).join("");
   }
@@ -330,7 +362,7 @@ window.PhotoClips = (function () {
   // ---- Costs and length ----
   function sizes() { return Array.prototype.map.call(root.querySelectorAll(".pc-size:checked"), function (c) { return c.value; }); }
   function total() {
-    var sec = Math.max(1.5, Math.min(8, parseFloat($r("#pcSeconds").value) || 3));
+    var sec = Math.max(MIN_SEC, Math.min(8, parseFloat($r("#pcSeconds").value) || 3));
     return st.items.length * sec + ($r("#pcClosing").checked ? CLOSING : 0);
   }
   function updateAll() {
@@ -368,7 +400,7 @@ window.PhotoClips = (function () {
     saveDraft();
   }
   function itemsPayload() {
-    return st.items.map(function (it) { return { key: it.key, type: it.type, caption: it.caption || "", seconds: it.seconds || undefined }; });
+    return st.items.map(function (it) { return { key: it.key, type: it.type, caption: it.caption || "", seconds: it.seconds || undefined, transition: it.transition || undefined }; });
   }
 
   // ---- AI plan ----
@@ -402,9 +434,10 @@ window.PhotoClips = (function () {
     if (s.look) setPick("look", s.look);
     if (s.transition) setPick("transition", s.transition);
     if (s.motion) setPick("motion", s.motion);
+    if (s.effect) setPick("effect", s.effect);
     if (s.captionStyle) setPick("cstyle", s.captionStyle);
     if (s.strength) $r("#pcStrength").value = s.strength;
-    if (s.secondsPerItem) $r("#pcSeconds").value = Math.max(1.5, Math.min(8, Number(s.secondsPerItem) || 3));
+    if (s.secondsPerItem) $r("#pcSeconds").value = Math.max(MIN_SEC, Math.min(8, Number(s.secondsPerItem) || 3));
     if (s.title != null) $r("#pcTitle").value = s.title || "";
     if (s.closing && s.closing.line) $r("#pcCLine").value = s.closing.line;
     st.ai = { summary: s.summary || "", tags: s.tags || [] };
@@ -452,7 +485,7 @@ window.PhotoClips = (function () {
   function matchVoice() {
     if (!st.voice || !st.items.length) return;
     var closing = $r("#pcClosing").checked ? CLOSING : 0;
-    var per = Math.max(1.5, Math.min(8, Math.round((st.voice.seconds - closing) / st.items.length * 2) / 2));
+    var per = Math.max(MIN_SEC, Math.min(8, Math.round((st.voice.seconds - closing) / st.items.length * 2) / 2));
     $r("#pcSeconds").value = per;
     updateAll();
     toast("Each photo now lasts " + per + " seconds.");
@@ -471,7 +504,12 @@ window.PhotoClips = (function () {
       description: $r("#pcDesc").value, businessName: $r("#pcCName").value,
       logo: !!(b.logo && $r("#pcLogo").checked), logoPos: b.pos, logoSize: b.size,
       music: !!(b.music && $r("#pcMusic").checked), musicVol: b.vol,
-      voice: st.voice && st.voice.key || undefined
+      voice: st.voice && st.voice.key || undefined,
+      fx: JSON.stringify({
+        effect: val("effect") || "none", opening: val("opening") || "fadeblack", ending: val("ending") || "fadeblack", anim: val("anim") || "fade",
+        frame: val("frame") || "none", counter: val("counter") || "none", collage: val("collage") || "none",
+        tag: { text: $r("#pcTagText").value.trim(), pos: $r("#pcTagPos").value }, sounds: $r("#pcSounds").checked, musicStart: $r("#pcMusicStart").checked ? "start" : "best"
+      })
     };
   }
 
@@ -575,8 +613,10 @@ window.PhotoClips = (function () {
     try {
       if (!st.items.length || st.items.some(function (it) { return !it.key; })) return;
       localStorage.setItem(draftKey(), JSON.stringify({
-        at: Date.now(), items: st.items.map(function (it) { return { key: it.key, type: it.type, caption: it.caption || "" }; }),
+        at: Date.now(), items: st.items.map(function (it) { return { key: it.key, type: it.type, caption: it.caption || "", transition: it.transition || "" }; }),
         look: val("look"), transition: val("transition"), motion: val("motion"), cstyle: val("cstyle"), strength: $r("#pcStrength").value,
+        effect: val("effect"), opening: val("opening"), ending: val("ending"), anim: val("anim"), frame: val("frame"), counter: val("counter"), collage: val("collage"),
+        tagText: $r("#pcTagText").value, tagPos: $r("#pcTagPos").value, sounds: $r("#pcSounds").checked, musicStart: $r("#pcMusicStart").checked,
         capPos: $r("#pcCapPos").value, seconds: $r("#pcSeconds").value, fit: val("fit"), title: $r("#pcTitle").value, desc: $r("#pcDesc").value,
         cname: $r("#pcCName").value, cline: $r("#pcCLine").value, ccontact: $r("#pcCContact").value, closing: $r("#pcClosing").checked
       }));
@@ -589,10 +629,12 @@ window.PhotoClips = (function () {
       var keys = d.items.map(function (i) { return i.key; });
       var res = await H.call({ action: "photo_urls", keys: keys });
       st.items = d.items.filter(function (i) { return res.urls[i.key]; }).map(function (i) {
-        return { id: ++st.seq, type: i.type, key: i.key, preview: res.urls[i.key], caption: i.caption || "" };
+        return { id: ++st.seq, type: i.type, key: i.key, preview: res.urls[i.key], caption: i.caption || "", transition: i.transition || "" };
       });
       if (!st.items.length) throw new Error("Those photos have expired. Please add them again.");
       setPick("look", d.look); setPick("transition", d.transition); setPick("motion", d.motion); setPick("cstyle", d.cstyle);
+      ["effect", "opening", "ending", "anim", "frame", "counter", "collage"].forEach(function (k) { if (d[k]) setPick(k, d[k]); });
+      $r("#pcTagText").value = d.tagText || ""; if (d.tagPos) $r("#pcTagPos").value = d.tagPos; $r("#pcSounds").checked = !!d.sounds; $r("#pcMusicStart").checked = !!d.musicStart;
       $r("#pcStrength").value = d.strength; $r("#pcCapPos").value = d.capPos; $r("#pcSeconds").value = d.seconds;
       var fit = $r('input[name="pc_fit"][value="' + (d.fit || "fill") + '"]'); if (fit) { fit.checked = true; fit.dispatchEvent(new Event("change", { bubbles: true })); }
       $r("#pcTitle").value = d.title || ""; $r("#pcDesc").value = d.desc || ""; $r("#pcCName").value = d.cname || ""; $r("#pcCLine").value = d.cline || ""; $r("#pcCContact").value = d.ccontact || "";

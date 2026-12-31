@@ -336,8 +336,11 @@ function cleanReel(raw, duration, maxLen, sil = []) {
     if (end - start < 3) continue;
     parts.push({ start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10, lines: p.lines });
   }
+  // Parts that touch (or nearly touch) are really one stretch of the video: keep only the first of them, so the reel is made of different places
+  const spread = parts.filter((p, i) => i === 0 || p.start - parts[i - 1].end >= 8);
+  const useParts = spread.length >= 3 || spread.length >= parts.length ? spread : parts;
   let total = 0; const kept = [];
-  for (const p of parts.slice(0, 8)) {
+  for (const p of useParts.slice(0, 8)) {
     const room = maxLen - total;
     if (room < 3) break;
     const len = Math.min(p.end - p.start, room);
@@ -345,16 +348,18 @@ function cleanReel(raw, duration, maxLen, sil = []) {
     total += len;
   }
   if (!kept.length || total < 8) throw new Error("No clear highlights were found in this video.");
-  // The chosen total is the target: a short reel grows toward it by letting parts run on a little, never into the next part
+  // The chosen total is the target: a short reel grows toward it by letting every part run on a little, shared out evenly
+  // (so it stays several different sections and never turns into one long stretch), and never into the next part
   if (total < maxLen * 0.9) {
-    let deficit = maxLen - total;
-    kept.forEach((p, i) => {
-      if (deficit <= 0) return;
-      const limit = Math.min(duration, kept[i + 1] ? kept[i + 1].start : duration);
-      const add = Math.min(deficit, Math.max(0, limit - p.end), 30);
-      if (add < 1) return;
-      p.end = Math.round((p.end + add) * 10) / 10; deficit -= add; total += add;
-    });
+    for (let round = 0; round < 3 && total < maxLen * 0.9; round++) {
+      const share = (maxLen - total) / kept.length;
+      kept.forEach((p, i) => {
+        const limit = Math.min(duration, kept[i + 1] ? kept[i + 1].start - 2 : duration);
+        const add = Math.min(share, Math.max(0, limit - p.end), 12);
+        if (add < 0.5) return;
+        p.end = Math.round((p.end + add) * 10) / 10; total += add;
+      });
+    }
   }
   return {
     title: String(r.title || "").slice(0, 90), summary: String(r.summary || "").slice(0, 300),
@@ -380,7 +385,7 @@ async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride
   const partMax = Math.max(25, Math.ceil(maxLen / 3)), lo = Math.max(20, Math.round(maxLen * 0.8));
   const prompt = promptOverride ? promptOverride : reel ?
     "You are an editor making THREE different short highlights videos from this recording (" + mmss(duration) + " long). " +
-    "For each one, pick " + (maxLen <= 60 ? "3 to 6" : "4 to 8") + " of the most interesting short moments from different places in the recording, in the order they happen. " +
+    "For each one, pick " + (maxLen <= 60 ? "3 to 6" : "4 to 8") + " of the most interesting short moments from different places in the recording, in the order they happen. Spread them across the whole recording (for example one from the early part, some from the middle, one from the end), with at least 30 seconds of the recording between one moment and the next, and never two moments right next to each other. " +
     "The three videos must use different moments from each other (no moment may appear in more than one video) and each should have its own theme or angle. If the recording is too short for three, give as many as you can. " +
     "Each moment must start at the beginning of a sentence and end at the end of one, and be between 5 and " + partMax + " seconds. " +
     "The moments of each video together must add up to between " + Math.round(maxLen * 0.9) + " and " + maxLen + " seconds, never more than " + maxLen + ". Moments inside a video must not overlap. Give start and end in seconds from the beginning. " +
@@ -535,12 +540,47 @@ function writeAss(file, lines, offset, vertical) {
 function cleanStyle(raw) {
   if (!raw || typeof raw !== "object") return null;
   const fxm = require("./fx");
-  const look = fxm.LOOK_BY[raw.look] && !fxm.broken.has("look:" + raw.look) ? raw.look : "";
-  const motion = fxm.MOTION_BY[raw.motion] && fxm.MOTION_BY[raw.motion].video && raw.motion !== "none" && !fxm.broken.has("motion:" + raw.motion) ? raw.motion : "";
-  const tr = String(raw.transition || "");
-  const transition = fxm.TRANS_BY[tr] && tr !== "cut" ? tr : "";
+  const look = fxm.canonLook(String(raw.look || "")) && !fxm.broken.has("look:" + fxm.canonLook(String(raw.look))) ? fxm.canonLook(String(raw.look)) : "";
+  const pair = fxm.motionPair(String(raw.motion || ""), String(raw.effect || ""));
+  const mv = fxm.MOTION_BY[pair.motion];
+  let motion = mv && mv.video && pair.motion !== "none" && String(raw.motion || "") && pair.motion !== "auto" ? pair.motion : "";
+  if (!raw.motion || fxm.MOTION_TO_EFFECT[String(raw.motion)]) motion = "";
+  const effect = pair.effect !== "none" ? pair.effect : "";
+  const tr = fxm.canonTrans(String(raw.transition || ""));
+  const transition = tr && tr !== "cut" && !fxm.broken.has("transition:" + tr) ? tr : "";
   const strength = ["light", "normal", "strong"].includes(raw.strength) ? raw.strength : "normal";
-  return look || motion || transition ? { look, motion, transition, strength } : null;
+  const opening = fxm.OPEN_BY[raw.opening] && raw.opening !== "none" && !fxm.broken.has("opening:" + raw.opening) ? raw.opening : "";
+  const ending = fxm.END_BY[raw.ending] && raw.ending !== "none" && !fxm.broken.has("ending:" + raw.ending) ? raw.ending : "";
+  const vfx = ["freeze", "reverse", "slowmo", "timelapse"].includes(raw.vfx) ? raw.vfx : "";
+  return look || motion || effect || transition || opening || ending || vfx ? { look, motion, effect, transition, strength, opening, ending, vfx } : null;
+}
+
+// One short "moment" effect on a part of the video (freeze, reverse, slow motion, timelapse). Returns the filter text, the labels it ends in and the new length.
+function vfxGraph(kind, len, vIn, hasA, tag) {
+  const mid = len / 2;
+  const seg = (list) => {
+    // list of [from, to, speed, reverse]; builds trim/setpts per piece, then joins them
+    let g = "[" + vIn + "]split=" + list.length + list.map((_, k) => "[" + tag + "v" + k + "]").join("") + ";";
+    if (hasA) g += "[0:a]asplit=" + list.length + list.map((_, k) => "[" + tag + "a" + k + "]").join("") + ";";
+    let cat = "", total = 0;
+    list.forEach(([f, t, sp, rev], k) => {
+      g += "[" + tag + "v" + k + "]trim=" + f.toFixed(2) + ":" + t.toFixed(2) + ",setpts=PTS-STARTPTS" + (rev ? ",reverse,setpts=PTS-STARTPTS" : "") + (sp !== 1 ? ",setpts=PTS/" + sp : "") + "[" + tag + "w" + k + "];";
+      if (hasA) g += "[" + tag + "a" + k + "]atrim=" + f.toFixed(2) + ":" + t.toFixed(2) + ",asetpts=PTS-STARTPTS" + (rev ? ",areverse" : "") + (sp !== 1 ? ",atempo=" + sp : "") + "[" + tag + "x" + k + "];";
+      cat += "[" + tag + "w" + k + "]" + (hasA ? "[" + tag + "x" + k + "]" : "");
+      total += (t - f) / sp;
+    });
+    g += cat + "concat=n=" + list.length + ":v=1:a=" + (hasA ? 1 : 0) + "[" + tag + "V]" + (hasA ? "[" + tag + "A]" : "");
+    return { g, v: tag + "V", a: hasA ? tag + "A" : "", len: total };
+  };
+  if (kind === "freeze") {
+    // The picture holds on the last frame for a moment while the sound keeps going
+    return { g: "[" + vIn + "]trim=duration=" + len.toFixed(2) + ",setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1.2[" + tag + "V]" + (hasA ? ";[0:a]atrim=0:" + (len + 1.2).toFixed(2) + ",asetpts=PTS-STARTPTS[" + tag + "A]" : ""), v: tag + "V", a: hasA ? tag + "A" : "", len: len + 1.2 };
+  }
+  if (len < 8) return null;
+  if (kind === "reverse") return seg([[0, len, 1, false], [len - 2, len, 1, true]]);
+  if (kind === "slowmo") return seg([[0, mid - 1, 1, false], [mid - 1, mid + 1, 0.5, false], [mid + 1, len, 1, false]]);
+  if (kind === "timelapse") return seg([[0, mid - 2, 1, false], [mid - 2, mid + 2, 2, false], [mid + 2, len, 1, false]]);
+  return null;
 }
 
 async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
@@ -548,50 +588,67 @@ async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
   const dir = path.dirname(out);
   const st = cleanStyle(style), W = vertical ? 720 : 1280, H = vertical ? 1280 : 720;
   const joined = parts.length > 1;
+  const srcAudio = st && st.vfx ? await hasAudio(src) : true;
+  const lensOut = parts.map(p => p.end - p.start); // the real length of each part after any moment effect
+  // returns the ffmpeg arguments for one part (and its final length in lensOut)
   const filterFor = (p, i) => {
     const base = (vertical ? "crop=ih*9/16:ih,scale=720:1280," : "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,") + "setsar=1";
     const ass = captions && p.lines && p.lines.length ? path.join(dir, "cap" + i + ".ass") : "";
     if (ass) writeAss(ass, p.lines, p.start, vertical);
-    const len = p.end - p.start, fadeEnds = st && st.transition && !joined && len > 2;
-    if (!st || (!st.look && !st.motion && !fadeEnds)) return ["-vf", base + (ass ? ",ass=" + ass : "")];
+    const len = p.end - p.start;
+    const first = i === 0, lastP = i === parts.length - 1;
+    const fadeEnds = st && !joined && len > 2 && (st.transition || st.opening || st.ending);
+    const needGraph = st && (st.look || st.motion || st.effect || st.vfx || st.opening || st.ending || fadeEnds);
+    if (!needGraph) return ["-vf", base + (ass ? ",ass=" + ass : ""), "-t", String(len.toFixed(2))];
     const fxm = require("./fx");
     let g = "[0:v]" + base + "[b]", cur = "b";
+    if (st.motion) { g += ";" + fxm.videoMotion(st.motion, len, W, H, cur, "mo", "mo" + i, st.strength); cur = "mo"; }
+    if (st.effect) { g += ";" + fxm.lightFx(st.effect, len, W, H, cur, "ef", "ef" + i, st.strength); cur = "ef"; }
     if (st.look) { g += ";" + fxm.lookGraph(st.look, st.strength, cur, "lk", "lk" + i); cur = "lk"; }
-    if (st.motion) { g += ";" + fxm.videoMotion(st.motion, len, W, H, cur, "mo", "mo" + i); cur = "mo"; }
-    if (fadeEnds) { g += ";[" + cur + "]fade=t=in:st=0:d=0.4,fade=t=out:st=" + (len - 0.4).toFixed(2) + ":d=0.4[fd]"; cur = "fd"; }
-    g += ";[" + cur + "]" + (ass ? "ass=" + ass : "null") + "[v]";
-    const af = fadeEnds ? ["-af", "afade=t=in:st=0:d=0.4,afade=t=out:st=" + (len - 0.4).toFixed(2) + ":d=0.4"] : [];
-    return ["-filter_complex", g, "-map", "[v]", "-map", "0:a?", ...af];
+    g += ";[" + cur + "]" + (ass ? "ass=" + ass : "null") + "[tx]"; cur = "tx";
+    let aLabel = "", outLen = len;
+    if (st.vfx) {
+      const x = vfxGraph(st.vfx, len, cur, srcAudio, "vf" + i);
+      if (x) { g += ";" + x.g; cur = x.v; aLabel = x.a; outLen = x.len; }
+    }
+    lensOut[i] = outLen;
+    // Opening on the first part, ending on the last part (a single part gets both); a plain fade when no opening or ending is chosen
+    const useOpen = first && (st.opening || (!joined && st.transition)), useEnd = lastP && (st.ending || (!joined && st.transition));
+    if (useOpen) { g += ";" + fxm.openingGraph(st.opening || "fadeblack", cur, "op", W); cur = "op"; }
+    if (useEnd) { g += ";" + fxm.endingGraph(st.ending || "fadeblack", outLen, cur, "en", W); cur = "en"; }
+    const af = [];
+    if (useOpen) af.push("afade=t=in:st=0:d=0.4");
+    if (useEnd) af.push("afade=t=out:st=" + Math.max(0, outLen - 0.5).toFixed(2) + ":d=0.5");
+    if (aLabel) { g += ";[" + aLabel + "]" + (af.length ? af.join(",") : "anull") + "[ao]"; return ["-filter_complex", g, "-map", "[" + cur + "]", "-map", "[ao]", "-t", String(outLen.toFixed(2))]; }
+    return ["-filter_complex", g, "-map", "[" + cur + "]", "-map", "0:a?", ...(af.length ? ["-af", af.join(",")] : []), "-t", String(outLen.toFixed(2))];
   };
   if (parts.length === 1) {
-    await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, "-t", String(parts[0].end - parts[0].start), ...filterFor(parts[0], 0), ...enc, out], parts[0].end - parts[0].start, onFrac);
+    await ffmpeg(["-y", "-ss", String(parts[0].start), "-i", src, ...filterFor(parts[0], 0), ...enc, out], parts[0].end - parts[0].start, onFrac);
     return;
   }
   const list = [], totalLen = parts.reduce((t, p) => t + (p.end - p.start), 0), files = [];
   let doneLen = 0;
   for (let i = 0; i < parts.length; i++) {
     const f = path.join(dir, "part" + i + ".mp4"), len = parts[i].end - parts[i].start;
-    await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, "-t", String(len), ...filterFor(parts[i], i), ...enc, f], len, fr => { if (onFrac) onFrac((doneLen + fr * len) / totalLen * 0.97); });
+    await ffmpeg(["-y", "-ss", String(parts[i].start), "-i", src, ...filterFor(parts[i], i), ...enc, f], len, fr => { if (onFrac) onFrac((doneLen + fr * len) / totalLen * 0.97); });
     doneLen += len;
     list.push("file '" + f + "'");
     files.push(f);
   }
   if (st && st.transition) {
     // Join with a real transition (and a matching sound crossfade) instead of a hard cut
-    const fxm = require("./fx"), lens = parts.map(p => p.end - p.start), D = Math.max(0.3, Math.min(0.7, Math.min.apply(null, lens) * 0.3));
+    const fxm = require("./fx"), lens = lensOut.slice();
+    const plan = fxm.joinPlan(parts.map(() => st.transition), lens);
     const sound = await hasAudio(files[0]);
     const args = ["-y"];
     files.forEach(f => args.push("-i", f));
-    let g = "", vPrev = "0:v", aPrev = "0:a", acc = lens[0];
-    for (let i = 1; i < files.length; i++) {
-      const x = fxm.transitionFor(st.transition, i - 1) || "fade";
-      g += "[" + vPrev + "][" + i + ":v]xfade=transition=" + x + ":duration=" + D + ":offset=" + (acc - D).toFixed(3) + "[v" + i + "];";
-      if (sound) g += "[" + aPrev + "][" + i + ":a]acrossfade=d=" + D + "[a" + i + "];";
-      vPrev = "v" + i; aPrev = "a" + i; acc += lens[i] - D;
+    const jg = fxm.joinGraph(files.map((_, i) => i + ":v"), lens, plan, "jv", W, H, "jn");
+    let g = jg.g.join(";"), aPrev = "0:a";
+    if (sound) {
+      for (let i = 1; i < files.length; i++) g += ";[" + aPrev + "][" + i + ":a]acrossfade=d=" + Math.max(0.1, plan[i - 1].d).toFixed(3) + "[a" + i + "]", aPrev = "a" + i;
     }
-    g = g.replace(/;$/, "");
-    args.push("-filter_complex", g, "-map", "[" + vPrev + "]", ...(sound ? ["-map", "[" + aPrev + "]"] : []), ...enc, out);
-    await ffmpeg(args, acc);
+    args.push("-filter_complex", g, "-map", "[jv]", ...(sound ? ["-map", "[" + aPrev + "]"] : []), ...enc, out);
+    await ffmpeg(args, jg.total);
     return;
   }
   fs.writeFileSync(path.join(dir, "list.txt"), list.join("\n"));
@@ -659,7 +716,16 @@ async function brandPass(file, body, vertical, seconds, dir, onFrac) {
   const args = ["-y", "-i", file];
   let li = -1, mi = -1, n = 1;
   if (wantLogo) { args.push("-i", logo); li = n++; }
-  if (wantMusic) { args.push("-stream_loop", "-1", "-i", music); mi = n++; }
+  if (wantMusic) {
+    // Long music: use its strongest stretch (or the start, if the user asked for that) instead of looping from the beginning
+    let from = 0, loop = true;
+    try {
+      const info = await photos.probe(music);
+      if (info.duration > seconds + 3) { loop = false; if (!(body.musicStart === "start" || (body.style && body.style.musicStart === "start"))) from = await photos.bestMusicStart(music, info.duration, seconds, dir); }
+    } catch { /* keep looping from the start */ }
+    if (loop) args.push("-stream_loop", "-1", "-i", music); else args.push("-ss", from.toFixed(2), "-i", music);
+    mi = n++;
+  }
   const parts = [];
   let vmap = "0:v", amap = "0:a?";
   if (wantLogo) {
@@ -669,7 +735,7 @@ async function brandPass(file, body, vertical, seconds, dir, onFrac) {
   }
   if (wantMusic) {
     const vol = MUSIC_VOL[body.musicVol] || MUSIC_VOL.low;
-    if (await hasAudio(file)) parts.push("[0:a]volume=1[a0]", "[" + mi + ":a]volume=" + vol + "[a1]", "[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]");
+    if (await hasAudio(file)) parts.push("[0:a]volume=1[a0]", "[" + mi + ":a]volume=" + vol + ",afade=t=in:d=0.6[a1]", "[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]");
     else parts.push("[" + mi + ":a]volume=" + Math.min(1, vol * 3) + "[a]");
     amap = "[a]";
   }

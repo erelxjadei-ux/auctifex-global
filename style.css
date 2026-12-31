@@ -1563,3 +1563,6 @@ input, textarea, select { background: var(--bg); border-color: var(--line); colo
 .pc-linkrow { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; margin-top: 8px; }
 
 .pc-group { margin: 14px 0 2px; color: var(--accent); font-weight: 700; font-size: 0.9em; }
+
+/* W.F 126: per-photo transition select and the extra pickers */
+.pc-item-body .pc-trans { width: 100%; margin: 6px 0; }
