@@ -106,7 +106,7 @@ window.PhotoClips = (function () {
       '<p class="welcome-description">Links must be public and go straight to the photo. Google Drive and Dropbox share links work.</p>' +
       '<div id="pcItems" class="pc-items"></div>' +
       '<div class="th-actions"><button type="button" id="pcArrange" class="secondary-btn">Auto arrange photos</button></div>' +
-      '<p class="welcome-description">Auto arrange puts the photos in the order they were taken. Let AI plan it (below) arranges them to fit the story.</p>' +
+      '<p class="welcome-description">Auto arrange is free. It puts your strongest photo first, the next best last, and the rest in a smooth flow of colour. Let AI plan it (below) arranges them to fit your story.</p>' +
       '<label>2. Pick a template (optional)</label>' +
       templatePicker() +
       '<p id="pcTplNote" class="welcome-description hidden"></p>' +
@@ -357,19 +357,58 @@ window.PhotoClips = (function () {
     });
     box.innerHTML = rows;
   }
-  // Puts the photos in the order they were taken (photos without a date, such as links, stay at the end)
-  function autoArrange() {
-    if (st.items.length < 2) return fnote("Add at least 2 photos first.");
-    var idx = st.items.map(function (it, i) { return { it: it, i: i }; });
-    idx.sort(function (a, b) {
-      var ta = a.it.time || 0, tb = b.it.time || 0;
-      if (ta && tb) return ta - tb || a.i - b.i;
-      if (ta) return -1; if (tb) return 1; return a.i - b.i;
+  // Auto arrange: puts the photos in a good viewing order, on the phone, for free.
+  // The sharpest, most colourful photo goes first (the hook), the next best goes last, and the rest follow in a smooth flow of colour and light.
+  function look(it) {
+    return new Promise(function (ok) {
+      if (it.type === "video" || !it.preview) return ok(null);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var S = 48, c = document.createElement("canvas"); c.width = S; c.height = S;
+          var g = c.getContext("2d"); g.drawImage(img, 0, 0, S, S);
+          var d = g.getImageData(0, 0, S, S).data, n = S * S, r = 0, gr = 0, b = 0, sat = 0, lum = [], sharp = 0, i;
+          for (i = 0; i < n; i++) {
+            var R = d[i * 4], G = d[i * 4 + 1], B = d[i * 4 + 2], mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+            r += R; gr += G; b += B; sat += mx ? (mx - mn) / mx : 0; lum.push(0.3 * R + 0.59 * G + 0.11 * B);
+          }
+          for (i = 0; i < n - 1; i++) if ((i + 1) % S) sharp += Math.abs(lum[i] - lum[i + 1]) + Math.abs(lum[i] - lum[Math.min(n - 1, i + S)]);
+          var mean = lum.reduce(function (a, v) { return a + v; }, 0) / n, sd = Math.sqrt(lum.reduce(function (a, v) { return a + (v - mean) * (v - mean); }, 0) / n);
+          ok({ r: r / n, g: gr / n, b: b / n, sat: sat / n, sharp: sharp / n, contrast: sd, lum: mean });
+        } catch (e) { ok(null); }
+      };
+      img.onerror = function () { ok(null); };
+      img.src = it.preview;
     });
-    st.items = idx.map(function (x) { return x.it; }); st.ai = null;
+  }
+  async function autoArrange() {
+    if (st.items.length < 3) return fnote("Add at least 3 photos first.");
+    fnote("Looking at your photos…", "success");
+    var feats = [];
+    for (var i = 0; i < st.items.length; i++) feats.push(await look(st.items[i]));
+    var seen = feats.filter(Boolean);
+    if (seen.length < 3) return fnote("I could not look at enough of these photos. Try Let AI plan it instead.");
+    var mx = { sharp: 1, sat: 0.01, contrast: 1 };
+    seen.forEach(function (f) { mx.sharp = Math.max(mx.sharp, f.sharp); mx.sat = Math.max(mx.sat, f.sat); mx.contrast = Math.max(mx.contrast, f.contrast); });
+    var nodes = st.items.map(function (it, k) {
+      var f = feats[k]; if (!f) return { it: it, k: k, score: -1, f: null };
+      return { it: it, k: k, f: f, score: 0.5 * f.sharp / mx.sharp + 0.3 * f.sat / mx.sat + 0.2 * f.contrast / mx.contrast };
+    });
+    var withF = nodes.filter(function (x) { return x.f; }), noF = nodes.filter(function (x) { return !x.f; });
+    withF.sort(function (a, b) { return b.score - a.score; });
+    var first = withF[0], last = withF.length >= 4 ? withF[1] : null;
+    var rest = withF.filter(function (x) { return x !== first && x !== last; }), order = [first], cur = first;
+    function dist(a, b) { var dr = a.f.r - b.f.r, dg = a.f.g - b.f.g, db = a.f.b - b.f.b, dl = a.f.lum - b.f.lum; return dr * dr + dg * dg + db * db + dl * dl; }
+    while (rest.length) {
+      var bi = 0, bd = Infinity;
+      rest.forEach(function (x, j) { var dd = dist(cur, x); if (dd < bd) { bd = dd; bi = j; } });
+      cur = rest.splice(bi, 1)[0]; order.push(cur);
+    }
+    if (last) order.push(last);
+    order = order.concat(noF);
+    st.items = order.map(function (x) { return x.it; }); st.ai = null;
     paintItems(); updateAll();
-    var dated = st.items.filter(function (it) { return it.time; }).length;
-    fnote(dated ? "Arranged by the time each photo was taken." + (dated < st.items.length ? " Photos from links stay at the end." : "") : "These photos have no date, so the order did not change. Try Let AI plan it.", dated ? "success" : "error");
+    fnote("Arranged: your strongest photo first, the next best last, and a smooth flow in between." + (noF.length ? " Videos and link photos stay at the end." : ""), "success");
   }
   function paintItems() {
     $r("#pcItems").innerHTML = st.items.map(function (it, i) {
