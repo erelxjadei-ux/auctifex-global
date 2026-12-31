@@ -155,6 +155,7 @@ window.PhotoClips = (function () {
       '<label class="th-check"><input class="pc-size" type="checkbox" value="vertical" checked> Vertical 9:16 (TikTok, Reels, Status)</label>' +
       '<label class="th-check"><input class="pc-size" type="checkbox" value="square"> Square 1:1 (Instagram, Facebook)</label>' +
       '<label class="th-check"><input class="pc-size" type="checkbox" value="wide"> Wide 16:9 (YouTube)</label>' +
+      '<label class="th-check"><input class="pc-size" type="checkbox" value="original"> Keep original size (same shape as your first photo)</label>' +
       '<label class="th-check"><input id="pcOwns" type="checkbox"> I own these photos or have permission to use them</label>' +
       '<p id="pcMsg" class="message" aria-live="polite"></p>' +
       '<button id="pcMake" class="primary-btn" type="button">Make my clip</button>' +
@@ -624,7 +625,7 @@ window.PhotoClips = (function () {
     finally { st.busy = false; $r("#pcMake").disabled = false; }
   }
 
-  var LABEL = { vertical: "Vertical", square: "Square", wide: "Wide" };
+  var LABEL = { vertical: "Vertical", square: "Square", wide: "Wide", original: "Original size" };
   function caption() {
     var t = [($r("#pcTitle").value || "").trim(), (st.ai && st.ai.summary) || ""].filter(Boolean).join("\n\n");
     var tags = (st.ai && st.ai.tags || []).map(function (x) { return "#" + x; }).join(" ");

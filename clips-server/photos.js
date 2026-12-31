@@ -145,20 +145,16 @@ module.exports = function makePhotos(deps) {
   async function runPhotos(body, report) {
     const items = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : [];
     if (!items.length) throw new HttpError("Add at least one photo.", 400);
-    const [W, H] = fx.SIZES[body.size] || fx.SIZES.vertical;
+    let [W, H] = fx.SIZES[body.size] || fx.SIZES.vertical;
+    const original = body.size === "original";
     const opt = cleanFx(body.fx);
     const look = fx.pick(fx.LOOK_BY, "look", fx.canonLook(String(body.look || "")), ""), strength = String(body.strength || "");
     const mp = fx.motionPair(String(body.motion || "zoomin"), opt.effect !== "none" ? opt.effect : body.effect);
     const motion = mp.motion, effect = mp.effect !== "none" ? mp.effect : opt.effect;
     const defTrans = fx.resolveTrans(String(body.transition || "fade"), 0) === "mix" ? "mix" : (fx.canonTrans(String(body.transition || "fade")) || "fade");
     const capStyle = fx.CAP_BY[body.captionStyle] ? body.captionStyle : "bold", capPos = fx.CAPTION_POS[body.captionPos] ? body.captionPos : "bottom";
-    // The content area (smaller than the screen when there is a frame)
-    const m = Math.min(W, H), ev2 = n => Math.max(2, Math.round(n / 2) * 2);
     let cw = W, ch = H, fo = { x: 0, y: 0, color: "white" };
-    if (opt.frame === "white") { const b = ev2(m * 0.05); cw = W - 2 * b; ch = H - 2 * b; fo = { x: b, y: b, color: "white" }; }
-    else if (opt.frame === "polaroid") { const b = ev2(m * 0.055), bb = ev2(m * 0.2); cw = W - 2 * b; ch = H - b - bb; fo = { x: b, y: b, color: "0xF4F1EA" }; }
-    else if (opt.frame === "film") { const sw = ev2(W * 0.11); cw = W - 2 * sw; ch = H; fo = { x: sw, y: 0, color: "black", strip: sw }; }
-    cw = ev2(cw); ch = ev2(ch);
+    const ev2 = n => Math.max(2, Math.round(n / 2) * 2);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "photo-"));
     try {
       // 1. Get every file
@@ -175,6 +171,23 @@ module.exports = function makePhotos(deps) {
         segs.push({ kind: isVideo ? "video" : "photo", file, S, text: clean(it.caption, 90, (fx.CAP_BY[capStyle] || {}).upper), dur: info.duration, trans: fx.canonTrans(String(it.transition || "")) });
         report(1 + (i + 1) / items.length * 8, "Getting your photos");
       }
+      // Original size: use the shape of the first photo or video (as it appears on screen, after any rotation)
+      if (original) {
+        const first = segs[0], png = path.join(dir, "first.png");
+        try {
+          await ffmpeg(["-y", "-hide_banner", "-loglevel", "error", "-i", first.file, "-frames:v", "1", "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease", png]);
+          const pi = await probe(png);
+          if (pi.w && pi.h) { W = ev2(pi.w); H = ev2(pi.h); }
+          else { [W, H] = fx.SIZES.vertical; }
+        } catch { [W, H] = fx.SIZES.vertical; }
+        cw = W; ch = H;
+      }
+      // The content area (smaller than the screen when there is a frame)
+      const m = Math.min(W, H);
+      if (opt.frame === "white") { const b = ev2(m * 0.05); cw = W - 2 * b; ch = H - 2 * b; fo = { x: b, y: b, color: "white" }; }
+      else if (opt.frame === "polaroid") { const b = ev2(m * 0.055), bb = ev2(m * 0.2); cw = W - 2 * b; ch = H - b - bb; fo = { x: b, y: b, color: "0xF4F1EA" }; }
+      else if (opt.frame === "film") { const sw = ev2(W * 0.11); cw = W - 2 * sw; ch = H; fo = { x: sw, y: 0, color: "black", strip: sw }; }
+      cw = ev2(cw); ch = ev2(ch);
       // Group photos into collages, or label pairs before and after
       let list = segs;
       if (opt.collage === "two" || opt.collage === "three" || opt.collage === "ba") {
