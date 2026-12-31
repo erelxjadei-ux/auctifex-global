@@ -204,7 +204,7 @@ Deno.serve(async (req) => {
         items.push({
           type: isVideo ? "video" : "photo", url: await r2Url("GET", k, 7200),
           caption: String(it?.caption || "").slice(0, 90),
-          seconds: Math.max(1.5, Math.min(8, Number(it?.seconds) || 3)),
+          seconds: Math.max(0.5, Math.min(8, Number(it?.seconds) || 3)), transition: String(it?.transition || "").slice(0, 20),
         });
       }
       const str = (v: unknown, n: number) => String(v ?? "").slice(0, n);
@@ -222,9 +222,9 @@ Deno.serve(async (req) => {
         body: JSON.stringify({
           ...common,
           size: str(body.size, 12), look: str(body.look, 20), strength: str(body.strength, 10),
-          transition: str(body.transition, 20), motion: str(body.motion, 20),
+          transition: str(body.transition, 20), motion: str(body.motion, 20), fx: str(body.fx, 1500),
           captionStyle: str(body.captionStyle, 12), captionPos: str(body.captionPos, 10),
-          fit: body.fit === "fit" ? "fit" : "fill", seconds: Math.max(1.5, Math.min(8, Number(body.seconds) || 3)),
+          fit: body.fit === "fit" ? "fit" : "fill", seconds: Math.max(0.5, Math.min(8, Number(body.seconds) || 3)),
           title: str(body.title, 70),
           closing: c ? { name: str(c.name, 60), line: str(c.line, 80), contact: str(c.contact, 80) } : null,
           ...(r2Ready && body.logo === true ? { logoUrl: await r2Url("GET", `brand/${userId}/logo`, 7200), logoPos: str(body.logoPos, 20), logoSize: str(body.logoSize, 20) } : {}),
@@ -317,7 +317,7 @@ Deno.serve(async (req) => {
           orig: Array.isArray(body.orig) ? body.orig.slice(0, 8).map((o: any) => ({ start: Number(o.start), end: Number(o.end) })) : undefined,
           lines: Array.isArray(body.lines) ? body.lines.slice(0, 120) : undefined,
           captions: body.captions === true, vertical: body.vertical === true,
-          style: body.style && typeof body.style === "object" ? { look: String(body.style.look ?? "").slice(0, 20), motion: String(body.style.motion ?? "").slice(0, 20), transition: String(body.style.transition ?? "").slice(0, 20), strength: String(body.style.strength ?? "").slice(0, 10) } : undefined,
+          style: body.style && typeof body.style === "object" ? { look: String(body.style.look ?? "").slice(0, 20), motion: String(body.style.motion ?? "").slice(0, 20), effect: String(body.style.effect ?? "").slice(0, 20), vfx: String(body.style.vfx ?? "").slice(0, 20), opening: String(body.style.opening ?? "").slice(0, 20), ending: String(body.style.ending ?? "").slice(0, 20), musicStart: String(body.style.musicStart ?? "").slice(0, 10), transition: String(body.style.transition ?? "").slice(0, 20), strength: String(body.style.strength ?? "").slice(0, 10) } : undefined,
           ...(r2Ready && body.logo === true ? { logoUrl: await r2Url("GET", `brand/${userId}/logo`, 7200), logoPos: String(body.logoPos || ""), logoSize: String(body.logoSize || "") } : {}),
           ...(r2Ready && body.music === true ? { musicUrl: await r2Url("GET", `brand/${userId}/music`, 7200), musicVol: String(body.musicVol || "") } : {}),
         }),
