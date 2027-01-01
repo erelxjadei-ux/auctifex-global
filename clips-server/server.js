@@ -534,9 +534,25 @@ function assTime(t) {
   const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = (t % 60).toFixed(2).padStart(5, "0");
   return h + ":" + String(m).padStart(2, "0") + ":" + sec;
 }
-function writeAss(file, lines, offset, vertical) {
-  const w = vertical ? 720 : 1280, h = vertical ? 1280 : 720;
-  const size = vertical ? 56 : 42, marginV = vertical ? 260 : 50;
+// The size the video is really shown at (after any rotation and non-square pixels), read from one decoded frame
+async function shownSize(src, at, dir) {
+  const shot = path.join(dir, "shape.png");
+  const read = async seek => {
+    fs.rmSync(shot, { force: true });
+    await ffmpeg(["-y", ...seek, "-i", src, "-frames:v", "1", "-vf", "scale=trunc(iw*sar/2)*2:ih", shot]);
+    const b = fs.readFileSync(shot);
+    return [b.readUInt32BE(16), b.readUInt32BE(20)];
+  };
+  try { return await read(["-ss", String(at)]); } catch { return read([]); }
+}
+// Keeps the video's own shape: the short side becomes 720 and the long side is never more than 1280
+function outputSize(w, h) {
+  const k = Math.min(720 / Math.min(w, h), 1280 / Math.max(w, h));
+  return [Math.round(w * k / 2) * 2, Math.round(h * k / 2) * 2];
+}
+function writeAss(file, lines, offset, w, h) {
+  const tall = h > w;
+  const size = Math.round(tall ? 56 * w / 720 : 42 * Math.min(w, h) / 720), marginV = Math.round(tall ? 260 * h / 1280 : 50 * h / 720);
   let out = "[Script Info]\nScriptType: v4.00+\nPlayResX: " + w + "\nPlayResY: " + h + "\nWrapStyle: 0\n\n" +
     "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n" +
     "Style: Default,DejaVu Sans,"+ size +",&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,4,1,2,40,40," + marginV + ",1\n\n" +
@@ -601,15 +617,16 @@ function vfxGraph(kind, len, vIn, hasA, tag) {
 async function cutParts(src, out, parts, vertical, captions, onFrac, style) {
   const enc = ["-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-movflags", "+faststart"];
   const dir = path.dirname(out);
-  const st = cleanStyle(style), W = vertical ? 720 : 1280, H = vertical ? 1280 : 720;
+  const st = cleanStyle(style);
+  const [W, H] = vertical ? [720, 1280] : outputSize(...await shownSize(src, parts[0].start, dir));
   const joined = parts.length > 1;
   const srcAudio = st && (st.vfx || st.opening || st.ending || st.effect || st.transition) ? await hasAudio(src) : true;
   const lensOut = parts.map(p => p.end - p.start); // the real length of each part after any moment effect
   // returns the ffmpeg arguments for one part (and its final length in lensOut)
   const filterFor = (p, i) => {
-    const base = (vertical ? "crop=ih*9/16:ih,scale=720:1280," : "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,") + "setsar=1";
+    const base = "scale=trunc(iw*sar/2)*2:ih," + (vertical ? "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)'," : "") + "scale=" + W + ":" + H + ",setsar=1";
     const ass = captions && p.lines && p.lines.length ? path.join(dir, "cap" + i + ".ass") : "";
-    if (ass) writeAss(ass, p.lines, p.start, vertical);
+    if (ass) writeAss(ass, p.lines, p.start, W, H);
     const len = p.end - p.start;
     const first = i === 0, lastP = i === parts.length - 1;
     const fadeEnds = st && !joined && len > 2 && (st.transition || st.opening || st.ending);
@@ -748,7 +765,7 @@ async function brandPass(file, body, vertical, seconds, dir, onFrac) {
   const logo = path.join(dir, "logo.bin"), music = path.join(dir, "music.bin"), out2 = path.join(dir, "branded.mp4");
   if (wantLogo) await impl.fetchBrand(body.logoUrl, logo, 3 * 1024 * 1024);
   if (wantMusic) await impl.fetchBrand(body.musicUrl, music, 25 * 1024 * 1024);
-  const W = vertical ? 720 : 1280;
+  const W = (await shownSize(file, 0, dir))[0];
   const args = ["-y", "-i", file];
   let li = -1, mi = -1, n = 1;
   if (wantLogo) { args.push("-i", logo); li = n++; }

@@ -430,7 +430,7 @@ window.Clips = (function () {
       "<h3>" + esc(r.title) + "</h3><p>" + esc(r.summary) + "</p>" +
       '<p class="clip-tags">' + r.tags.map(function (x) { return "#" + esc(x); }).join(" ") + "</p>" +
       '<p class="welcome-description">Parts: ' + r.parts.map(function (p) { return mmss(p.start) + "–" + mmss(p.end); }).join(" · ") + "</p>" +
-      '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
+      '<label class="th-check"><input type="checkbox" class="clip-vertical"> Crop to vertical (9:16). Leave unticked to keep the original shape</label>' +
       '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
       styleHtml(i) + BRAND_ROWS +
       '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body clip-trim-body"></div></details>' +
@@ -450,7 +450,7 @@ window.Clips = (function () {
         '<p class="th-kicker">Clip ' + (i + 1) + " · " + mmss(m.start) + " to " + mmss(m.end) + " (" + (m.end - m.start) + " sec)</p>" +
         "<h3>" + esc(m.title) + "</h3><p>" + esc(m.summary) + "</p>" +
         '<p class="clip-tags">' + m.tags.map(function (t) { return "#" + esc(t); }).join(" ") + "</p>" +
-        '<label class="th-check"><input type="checkbox" class="clip-vertical"> Vertical (9:16) for TikTok, Reels and Shorts</label>' +
+        '<label class="th-check"><input type="checkbox" class="clip-vertical"> Crop to vertical (9:16). Leave unticked to keep the original shape</label>' +
         '<label class="th-check"><input type="checkbox" class="clip-captions" checked> Add subtitles (the spoken words on screen)</label>' +
         styleHtml(i) + BRAND_ROWS +
         '<details class="clip-edit"><summary>Trim and edit subtitles</summary><div class="clip-edit-body clip-trim-body"></div></details>' +
