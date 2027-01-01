@@ -267,32 +267,32 @@ window.Clips = (function () {
     }
     body += '<p class="th-kicker">Or choose your own section</p>' +
       '<p class="welcome-description">Pick the start and end time. A part can be 3 seconds to 3 minutes long. No extra credits are used.</p>' +
-      '<p class="welcome-description">Scroll each column up or down to set the minutes and seconds.</p>' +
-      '<div class="vw-row">' + wheelGroup("clipsOwnFrom", "From", 0) + '<div class="vw-mid"><span>Length</span><b id="clipsOwnLen"></b></div>' + wheelGroup("clipsOwnTo", "To", 30) + '</div>' +
+      '<p class="welcome-description">Slide each line left or right to set the minutes and seconds.</p>' +
+      '<div class="vw-row">' + wheelGroup("clipsOwnFrom", "From", 0) + wheelGroup("clipsOwnTo", "To", 30) + '<div class="vw-mid"><span>Length</span><b id="clipsOwnLen"></b></div></div>' +
       '<input type="text" id="clipsOwnNote" maxlength="70" placeholder="Short note about it (optional)" autocomplete="off">' +
       '<div class="th-actions"><button type="button" class="secondary-btn clip-own-go">' + (isReel() ? "Add this part to my own reel" : "Add this as a clip") + "</button></div>";
     box.innerHTML = '<details class="clip-edit" open><summary>Choose your own sections' + (list.length ? " (" + list.length + " suggested)" : "") + '</summary><div class="clip-edit-body">' + body + "</div></details>";
     vwInit();
   }
 
-  // ---- Scroll wheels for minutes and seconds (replace typing times) ----
-  var VW_H = 40;
+  // ---- Sideways time strips for minutes and seconds (replace typing times) ----
+  var VW_STEP = 64; // one button (56px) plus the gap (8px), as in style.css
   function wheelCol(unit, count, cur) {
     var h = "";
-    for (var i = 0; i < count; i++) h += '<div class="vw-i' + (i === cur ? " on" : "") + '">' + (unit === "s" ? String(i).padStart(2, "0") : i) + "</div>";
-    return '<div class="vw" data-u="' + unit + '" data-n="' + count + '" data-cur="' + cur + '">' + h + "</div>";
+    for (var i = 0; i < count; i++) h += '<button type="button" class="tw-i vw-i' + (i === cur ? " on" : "") + '">' + (unit === "s" ? String(i).padStart(2, "0") : i) + "</button>";
+    return '<div class="vw-line"><span>' + (unit === "m" ? "Min" : "Sec") + '</span><div class="tw vw" data-n="' + count + '" data-cur="' + cur + '">' + h + "</div></div>";
   }
   function wheelGroup(id, label, startSec) {
     var maxM = state.duration ? Math.min(180, Math.floor(state.duration / 60)) : 180;
-    return '<div class="vw-group"><span class="vw-label">' + label + '</span><div class="vw-cols">' + wheelCol("m", maxM + 1, Math.floor(startSec / 60)) + '<b>:</b>' + wheelCol("s", 60, startSec % 60) + '</div><input type="hidden" id="' + id + '" value="' + mmss(startSec) + '"></div>';
+    return '<div class="vw-group"><span class="vw-label">' + label + '</span>' + wheelCol("m", maxM + 1, Math.floor(startSec / 60)) + wheelCol("s", 60, startSec % 60) + '<input type="hidden" id="' + id + '" value="' + mmss(startSec) + '"></div>';
   }
-  function vwValue(col) { return Math.max(0, Math.min(+col.dataset.n - 1, Math.round(col.scrollTop / VW_H))); }
+  function vwValue(col) { return Math.max(0, Math.min(+col.dataset.n - 1, Math.round(col.scrollLeft / VW_STEP))); }
   function vwMark(col, i) { col.querySelectorAll(".vw-i").forEach(function (e, k) { e.classList.toggle("on", k === i); }); }
   function vwSync() {
-    var box = $("clipsSections"), out = {};
+    var out = {};
     ["clipsOwnFrom", "clipsOwnTo"].forEach(function (id) {
       var inp = $(id); if (!inp) return;
-      var cols = inp.parentNode.querySelectorAll(".vw"), m = vwValue(cols[0]), sc = vwValue(cols[1]);
+      var cols = inp.parentNode.querySelectorAll(".vw"), m = +cols[0].dataset.cur, sc = +cols[1].dataset.cur;
       inp.value = m + ":" + String(sc).padStart(2, "0"); out[id] = m * 60 + sc;
     });
     var len = $("clipsOwnLen"); if (!len || out.clipsOwnFrom == null) return;
@@ -302,13 +302,12 @@ window.Clips = (function () {
   }
   function vwInit() {
     var box = $("clipsSections"); if (!box) return;
-    box.querySelectorAll(".vw").forEach(function (col) { col.scrollTop = (+col.dataset.cur || 0) * VW_H; });
+    box.querySelectorAll(".vw").forEach(function (col) { col.scrollLeft = (+col.dataset.cur || 0) * VW_STEP; });
     vwSync();
   }
   function vwScroll(e) {
-    var col = e.target; if (!col.classList || !col.classList.contains("vw")) return;
-    vwMark(col, vwValue(col)); col.dataset.cur = vwValue(col);
-    clearTimeout(col._t); col._t = setTimeout(vwSync, 60); vwSync();
+    var col = e.target; if (!col.classList || !col.classList.contains("vw") || !col.clientWidth) return;
+    var i = vwValue(col); vwMark(col, i); col.dataset.cur = i; vwSync();
   }
 
   function parseTime(v) {
@@ -622,7 +621,8 @@ window.Clips = (function () {
       '<div class="th-sizes"><label class="th-size on"><input type="radio" name="clipsMode" value="reel" checked hidden>Highlights reel</label><label class="th-size"><input type="radio" name="clipsMode" value="clips" hidden>Separate clips</label></div>' +
       '<p id="clipsModeHelp" class="welcome-description">One short video made from the best parts of your video, joined together.</p>' +
       '<label for="clipsLength" id="clipsLengthLabel">Total length</label>' +
-      '<select id="clipsLength"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option></select>' +
+      '<div class="tw len-line" id="clipsLengthLine">' + [[30, "30 sec"], [60, "1 min"], [120, "2 min"], [180, "3 min"]].map(function (x) { return '<button type="button" class="tw-i' + (x[0] === 60 ? " on" : "") + '" data-v="' + x[0] + '">' + x[1] + "</button>"; }).join("") + "</div>" +
+      '<select id="clipsLength" class="hidden"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="180">3 minutes</option></select>' +
       '<label class="th-check"><input id="clipsOwns" type="checkbox"> I own this video or have permission to use it</label>' +
       '<div id="clipsCountBox" class="hidden"><label for="clipsCount">How many clips?</label><select id="clipsCount"><option value="1">1 clip</option><option value="2">2 clips</option><option value="3" selected>3 clips</option></select></div>' +
       '<button id="clipsFind" class="primary-btn" type="button">Find the best moments · 1 credit per minute of video</button>' +
@@ -651,10 +651,15 @@ window.Clips = (function () {
       }
     });
     $("clipsFind").addEventListener("click", find);
+    $("clipsLengthLine").addEventListener("click", function (e) {
+      var b = e.target.closest(".tw-i"); if (!b) return;
+      $("clipsLength").value = b.dataset.v;
+      this.querySelectorAll(".tw-i").forEach(function (x) { x.classList.toggle("on", x === b); });
+    });
     $("clipsMore").addEventListener("click", findMore);
     $("clipsSections").addEventListener("scroll", vwScroll, true);
     $("clipsSections").addEventListener("toggle", function (e) { if (e.target.open) vwInit(); }, true);
-    $("clipsSections").addEventListener("click", function (e) { var it = e.target.closest(".vw-i"); if (it) { var c = it.parentNode; c.scrollTo({ top: Array.prototype.indexOf.call(c.children, it) * VW_H, behavior: "smooth" }); } });
+    $("clipsSections").addEventListener("click", function (e) { var it = e.target.closest(".vw-i"); if (it) { var c = it.parentNode; c.scrollTo({ left: Array.prototype.indexOf.call(c.children, it) * VW_STEP, behavior: "smooth" }); } });
     $("clipsSections").addEventListener("click", function (e) { if (e.target.closest(".clip-sec-go")) useSections(); else if (e.target.closest(".clip-own-go")) useOwn(); });
     $("clipsLogoFile").addEventListener("change", function () { brandUpload("logo"); });
     $("clipsMusicFile").addEventListener("change", function () { brandUpload("music"); });

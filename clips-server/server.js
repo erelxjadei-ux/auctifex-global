@@ -399,7 +399,7 @@ async function askGemini(audioB64, duration, count, maxLen, reel, promptOverride
     "Write the title, summary and tags in the language spoken in the recording." + (withSections ? SECTIONS_ASK : "") + avoidNote;
   const payload = JSON.stringify({
     contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mp3", data: audioB64 } }, { text: prompt }] }],
-    generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 16384 }
+    generationConfig: { temperature: 0.4, responseMimeType: "application/json", maxOutputTokens: 65536 }
   });
   // If one model is busy, wait briefly, retry, then fall back to the next model
   const models = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter(m => m !== GEMINI_MODEL)];
@@ -476,17 +476,31 @@ async function runAnalyze(body, report) {
     const avoid = (Array.isArray(body.avoid) ? body.avoid : []).slice(0, 30).map(r => [Number(r && r[0]), Number(r && r[1])]).filter(r => r[0] >= 0 && r[1] > r[0]);
     const avoidNote = avoid.length ? " Do NOT choose anything that overlaps these parts, which were already used (in seconds): " + avoid.map(r => Math.round(r[0]) + " to " + Math.round(r[1])).join(", ") + "." : "";
     const withSections = !avoid.length; // a "find more" search keeps the sections the user already has
-    try { [answer, sil] = await Promise.all([askGemini(b64, duration, count, maxLen, reel, undefined, avoidNote, withSections), detectSilences(audio)]); }
+    const ask = () => askGemini(b64, duration, count, maxLen, reel, undefined, avoidNote, withSections);
+    let picked = [], failed;
+    try {
+      [answer, sil] = await Promise.all([ask(), detectSilences(audio)]);
+      // The AI sometimes sends a cut-off or unusable answer for a video that worked before, so ask once more before giving up
+      for (let go = 0; go < 2; go++) {
+        if (go) answer = await ask();
+        try {
+          picked = (reel ? cleanReels(answer, duration, maxLen, sil) : cleanMoments(answer, duration, count, maxLen, sil));
+          failed = null;
+        } catch (err) { failed = err; picked = []; }
+        if (picked.length) break;
+      }
+    }
     finally { clearInterval(timer); }
+    if (failed) throw new HttpError(failed.message, 422);
     report(94, "Finishing");
     const base = { duration: Math.ceil(duration), minutes: Math.ceil(duration / 60), sections: withSections ? cleanSections(answer, duration) : [] };
     if (reel) {
-      const reels = cleanReels(answer, duration, maxLen, sil)
+      const reels = picked
         .filter(rl => !avoid.some(r => rl.parts.some(p => Math.min(p.end, r[1]) - Math.max(p.start, r[0]) > 3)));
       if (!reels.length) throw new HttpError(avoid.length ? "No new moments were found. This video may be fully covered already." : "No clear highlights were found in this video.", 422);
       return { ...base, reel: reels[0], reels };
     }
-    const moments = cleanMoments(answer, duration, count, maxLen, sil)
+    const moments = picked
       .filter(m => !avoid.some(r => Math.min(m.end, r[1]) - Math.max(m.start, r[0]) > 3)); // never repeat a clip the user already has
     if (!moments.length) throw new HttpError(avoid.length ? "No new moments were found. This video may be fully covered already." : "No clear moments were found in this video.", 422);
     return { ...base, moments };
